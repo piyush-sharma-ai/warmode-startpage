@@ -4,22 +4,22 @@
      ========================================================= */
   .fab-group {
     position: fixed;
-    bottom: var(--spacing-12);
-    right: var(--spacing-6);
+    bottom: var(--spacing-3);
+    right: 62px;
     display: flex;
-    flex-direction: column;
+    flex-direction: row;
     gap: var(--spacing-2);
     z-index: var(--z-index-fixed);
   }
 
   .fab-btn {
-    width: 42px;
-    height: 42px;
+    width: 38px;
+    height: 38px;
     border-radius: var(--radius-pill);
     background-color: var(--color-surface);
     border: 1px solid var(--color-border);
     color: var(--color-text-secondary);
-    font-size: 1.1rem;
+    font-size: 1rem;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -309,6 +309,13 @@
   .audio-tag {
     cursor: pointer;
     user-select: none;
+    font-family: inherit;
+    line-height: inherit;
+  }
+
+  .audio-tag:focus-visible {
+    outline: var(--focus-ring);
+    outline-offset: var(--focus-ring-offset);
   }
 
   .audio-tag kbd {
@@ -346,6 +353,8 @@
     gap: var(--spacing-2);
     font-size: var(--font-size-xs);
     color: var(--color-text-secondary);
+    white-space: nowrap;
+    flex-shrink: 0;
   }
 
   #day-progress > div {
@@ -422,11 +431,11 @@
   }
 
   .hero-text h1 {
-    font-family: var(--font-display);
-    font-size: clamp(1.55rem, 3.3vw, 2.55rem);
+    font-family: 'CT Thuman', 'CTThuman-Regular', var(--font-display);
+    font-size: clamp(2.1rem, 4.4vw, 3.2rem);
     font-weight: var(--font-weight-semibold);
-    letter-spacing: var(--letter-spacing-tight);
-    line-height: var(--line-height-tight);
+    letter-spacing: 0.03em;
+    line-height: 1.08;
     background: linear-gradient(100deg, var(--color-text-primary) 15%, var(--color-primary) 100%);
     -webkit-background-clip: text;
     background-clip: text;
@@ -480,6 +489,18 @@
     position: relative;
     display: flex;
     align-items: center;
+    gap: var(--spacing-2);
+    background-color: var(--color-background);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-md);
+    padding: 0.25rem var(--spacing-2) 0.25rem var(--spacing-4);
+    box-shadow: 0 1px 0 rgba(27, 31, 36, 0.04), 0 8px 24px rgba(1, 4, 9, 0.48);
+    transition: border-color var(--transition-normal), box-shadow var(--transition-normal);
+  }
+
+  #search-form:focus-within {
+    border-color: var(--color-primary);
+    box-shadow: 0 1px 0 rgba(27, 31, 36, 0.04), 0 8px 24px rgba(1, 4, 9, 0.48), 0 0 0 3px color-mix(in srgb, var(--color-primary) 18%, transparent);
   }
 
   /* Positioning context for #omni-suggestions and #cheat-overlay so both
@@ -491,15 +512,18 @@
   }
 
   #search input {
+    flex: 1 1 auto;
+    min-width: 0;
     width: 100%;
-    padding: 0.82rem 7.2rem 0.82rem var(--spacing-4);
+    padding: 0.58rem 0;
     font-family: var(--font-mono);
     font-size: var(--font-size-sm);
     color: var(--color-text-primary);
-    background-color: var(--color-background);
-    border: 1px solid var(--color-border);
-    border-radius: var(--radius-md);
-    transition: all var(--transition-normal);
+    background-color: transparent;
+    border: none;
+    box-shadow: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
   }
 
   #search input::placeholder {
@@ -508,13 +532,11 @@
 
   #search input:focus {
     outline: none;
-    border-color: var(--color-primary);
-    box-shadow: 0 1px 0 rgba(27, 31, 36, 0.04), 0 8px 24px rgba(1, 4, 9, 0.48), 0 0 0 3px color-mix(in srgb, var(--color-primary) 18%, transparent);
   }
 
   .search-shortcut-hint {
-    position: absolute;
-    right: var(--spacing-3);
+    flex-shrink: 0;
+    white-space: nowrap;
     font-size: var(--font-size-xs);
     padding: 0.25rem 0.55rem;
     border-radius: var(--radius-xs);
@@ -1265,13 +1287,17 @@
   #snippet-list {
     list-style: none;
     overflow-y: scroll;
-    flex: 1;
+    flex: 1 1 auto;
+    min-height: 0;
     padding: 0;
     margin: 0;
     display: flex;
     flex-direction: column;
     gap: var(--spacing-1);
-    padding-right: 6px;
+    padding-right: 8px;
+    /* Bounded height keeps the dashboard stable as items are added.
+       The list scrolls internally; heading/input/controls stay fixed above. */
+    max-height: 225px;
   }
 
   #todo-list::-webkit-scrollbar,
@@ -1291,7 +1317,7 @@
   #omni-suggestions::-webkit-scrollbar-track,
   #gmail-list::-webkit-scrollbar-track {
     background-color: var(--tint-1);
-    border-radius: 4px;
+    border-radius: 6px;
   }
 
   #todo-list::-webkit-scrollbar-thumb,
@@ -1300,8 +1326,8 @@
   #cheat-overlay::-webkit-scrollbar-thumb,
   #omni-suggestions::-webkit-scrollbar-thumb,
   #gmail-list::-webkit-scrollbar-thumb {
-    background-color: var(--tint-4);
-    border-radius: 4px;
+    background-color: color-mix(in srgb, var(--color-primary) 55%, rgba(255, 255, 255, 0.2));
+    border-radius: 6px;
   }
 
   #todo-list::-webkit-scrollbar-thumb:hover,
@@ -1435,11 +1461,20 @@
     overflow: hidden;
     padding: 0.15rem 0.3rem;
     border-radius: var(--radius-xs);
+    background: transparent;
+    border: none;
+    text-align: left;
+    font-family: inherit;
     transition: background var(--transition-fast);
   }
 
   .snip-item:hover {
     background-color: var(--tint-2);
+  }
+
+  .snip-item:focus-visible {
+    outline: var(--focus-ring);
+    outline-offset: var(--focus-ring-offset);
   }
 
   .snip-title {
@@ -1795,6 +1830,56 @@
     border-radius: var(--radius-pill);
     z-index: var(--z-index-sticky);
     box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+    transition: transform var(--transition-normal) ease,
+      opacity var(--transition-fast) ease;
+  }
+
+  /* Auto-hide / manual-hidden state: slide the bar off the bottom edge. */
+  #hint[data-visibility="hidden"] {
+    transform: translateX(-50%) translateY(100%);
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  /* Persistent toggle button that stays reachable even when the bar is hidden. */
+  #taskbar-toggle {
+    position: fixed;
+    bottom: var(--spacing-3);
+    right: var(--spacing-3);
+    width: 38px;
+    height: 38px;
+    border-radius: var(--radius-pill);
+    background-color: var(--color-surface);
+    border: 1px solid var(--color-border);
+    color: var(--color-text-primary);
+    font-size: 1rem;
+    display: grid;
+    place-items: center;
+    box-shadow: var(--shadow-elevated);
+    z-index: var(--z-index-fixed);
+    cursor: pointer;
+    transition: transform var(--transition-fast) ease,
+      background-color var(--transition-fast) ease,
+      border-color var(--transition-fast) ease;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    #hint,
+    #taskbar-toggle {
+      transition: none;
+    }
+  }
+
+  #taskbar-toggle:hover {
+    background-color: color-mix(in srgb, var(--color-primary) 20%, transparent);
+    border-color: var(--color-primary);
+    color: var(--color-primary);
+    transform: scale(1.08);
+  }
+
+  #taskbar-toggle:focus-visible {
+    outline: var(--focus-ring);
+    outline-offset: var(--focus-ring-offset);
   }
 
   #hint button {

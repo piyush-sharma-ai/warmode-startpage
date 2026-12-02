@@ -1,19 +1,26 @@
 /**
  * Audio Module - Focus soundscapes synthesised with the Web Audio API.
  *
+ * Playback-state separation:
+ *   - `audioModeIndex` is the user's saved PREFERENCE (persisted).
+ *   - `isAudioPlaying` reflects whether audio is actually outputting sound.
+ *
  * Browsers block AudioContext playback until a user gesture, so the saved
- * mode is restored to the *badge* only; audio actually starts on the first
- * explicit user action (cycleAudio / clicking the badge).
+ * mode is restored to the badge only; audio starts on the first explicit user
+ * action. Clicking the badge when a saved mode is not yet playing starts that
+ * saved mode first instead of skipping to the next mode.
  */
 
 import { showToast } from './core.js';
+import { readWithLegacy } from './storage.js';
 
-const STORAGE_KEY = 'traichu_audio_mode';
+const STORAGE_KEY = 'warmode_audio_mode';
 const AUDIO_MODES = ['Off', 'Brown Noise', 'Pink Rain', '40Hz Gamma'];
 
 let audioCtx = null;
 let activeAudioNodes = [];
 let audioModeIndex = 0;
+let isAudioPlaying = false;
 
 function getAudioContext() {
   const Ctor = window.AudioContext || window.webkitAudioContext;
@@ -26,14 +33,19 @@ function getAudioContext() {
     }
   }
   if (audioCtx.state === 'suspended') {
-    audioCtx.resume().catch(() => {});
+    try {
+      const p = audioCtx.resume();
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    } catch (e) { /* autoplay policy */ }
   }
   return audioCtx;
 }
 
 export function initAudio() {
-  const saved = parseInt(localStorage.getItem(STORAGE_KEY), 10);
+  const saved = parseInt(readWithLegacy(STORAGE_KEY), 10);
   audioModeIndex = Number.isFinite(saved) && saved >= 0 && saved < AUDIO_MODES.length ? saved : 0;
+  // Audio is NOT started here: browsers block playback until a user gesture.
+  isAudioPlaying = false;
   updateAudioBadge();
 }
 
@@ -43,6 +55,7 @@ function stopFocusAudio() {
     try { if (typeof n.disconnect === 'function') n.disconnect(); } catch (e) {}
   });
   activeAudioNodes = [];
+  isAudioPlaying = false;
 }
 
 function buildNoiseBuffer(ctx, modeIdx) {
@@ -79,80 +92,124 @@ function buildNoiseBuffer(ctx, modeIdx) {
 
 export function startFocusAudio(modeIdx) {
   stopFocusAudio();
-  if (modeIdx === 0) return;
+  if (modeIdx === 0) return false;
 
   const ctx = getAudioContext();
   if (!ctx) {
     showToast('Web Audio unavailable in this browser');
-    return;
+    return false;
   }
 
-  const masterGain = ctx.createGain();
-  masterGain.gain.value = 0.14;
-  masterGain.connect(ctx.destination);
-  activeAudioNodes.push(masterGain);
+  try {
+    const masterGain = ctx.createGain();
+    masterGain.gain.value = 0.14;
+    masterGain.connect(ctx.destination);
+    activeAudioNodes.push(masterGain);
 
-  if (modeIdx === 1 || modeIdx === 2) {
-    const src = ctx.createBufferSource();
-    src.buffer = buildNoiseBuffer(ctx, modeIdx);
-    src.loop = true;
+    if (modeIdx === 1 || modeIdx === 2) {
+      const src = ctx.createBufferSource();
+      src.buffer = buildNoiseBuffer(ctx, modeIdx);
+      src.loop = true;
 
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.value = modeIdx === 1 ? 420 : 1200;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = modeIdx === 1 ? 420 : 1200;
 
-    src.connect(filter);
-    filter.connect(masterGain);
-    src.start(0);
-    activeAudioNodes.push(src, filter);
-  } else if (modeIdx === 3) {
-    // 40Hz gamma binaural: 200Hz left, 240Hz right → 40Hz beat.
-    const merger = ctx.createChannelMerger(2);
-    const oscL = ctx.createOscillator();
-    const oscR = ctx.createOscillator();
-    oscL.type = 'sine';
-    oscR.type = 'sine';
-    oscL.frequency.value = 200;
-    oscR.frequency.value = 240;
+      src.connect(filter);
+      filter.connect(masterGain);
+      src.start(0);
+      activeAudioNodes.push(src, filter);
+    } else if (modeIdx === 3) {
+      // 40Hz gamma binaural: 200Hz left, 240Hz right → 40Hz beat.
+      const merger = ctx.createChannelMerger(2);
+      const oscL = ctx.createOscillator();
+      const oscR = ctx.createOscillator();
+      oscL.type = 'sine';
+      oscR.type = 'sine';
+      oscL.frequency.value = 200;
+      oscR.frequency.value = 240;
 
-    const gainL = ctx.createGain();
-    const gainR = ctx.createGain();
-    gainL.gain.value = 0.5;
-    gainR.gain.value = 0.5;
+      const gainL = ctx.createGain();
+      const gainR = ctx.createGain();
+      gainL.gain.value = 0.5;
+      gainR.gain.value = 0.5;
 
-    oscL.connect(gainL);
-    gainL.connect(merger, 0, 0);
-    oscR.connect(gainR);
-    gainR.connect(merger, 0, 1);
-    merger.connect(masterGain);
-    oscL.start();
-    oscR.start();
-    activeAudioNodes.push(oscL, oscR, gainL, gainR, merger);
+      oscL.connect(gainL);
+      gainL.connect(merger, 0, 0);
+      oscR.connect(gainR);
+      gainR.connect(merger, 0, 1);
+      merger.connect(masterGain);
+      oscL.start();
+      oscR.start();
+      activeAudioNodes.push(oscL, oscR, gainL, gainR, merger);
+    }
+  } catch (e) {
+    stopFocusAudio();
+    showToast('Could not start focus audio');
+    return false;
   }
+
+  isAudioPlaying = true;
+  return true;
 }
 
 export function cycleAudio() {
+  // If a non-Off mode was restored from storage after reload but is not yet
+  // playing, start THAT saved mode first instead of skipping it.
+  if (!isAudioPlaying && audioModeIndex > 0) {
+    const started = startFocusAudio(audioModeIndex);
+    if (!started) {
+      // If Web Audio is unavailable, still allow cycling the saved preference.
+      audioModeIndex = (audioModeIndex + 1) % AUDIO_MODES.length;
+      try { localStorage.setItem(STORAGE_KEY, String(audioModeIndex)); } catch (e) {}
+    }
+    updateAudioBadge();
+    showToast(`Focus Audio: ${AUDIO_MODES[audioModeIndex]}`);
+    return;
+  }
+
   audioModeIndex = (audioModeIndex + 1) % AUDIO_MODES.length;
-  localStorage.setItem(STORAGE_KEY, String(audioModeIndex));
+  try { localStorage.setItem(STORAGE_KEY, String(audioModeIndex)); } catch (e) {}
   startFocusAudio(audioModeIndex);
   updateAudioBadge();
   showToast(`Focus Audio: ${AUDIO_MODES[audioModeIndex]}`);
 }
 
+export function toggleAudio() {
+  if (isAudioPlaying) {
+    stopFocusAudio();
+    updateAudioBadge();
+    showToast('Focus Audio: Off');
+  } else {
+    cycleAudio();
+  }
+}
+
 function updateAudioBadge() {
   const badge = document.getElementById('audio-status');
   if (!badge) return;
-  badge.innerHTML = `🎧 ${AUDIO_MODES[audioModeIndex]} <kbd>⌥A</kbd>`;
-  badge.classList.toggle('playing', audioModeIndex !== 0);
-  badge.setAttribute('aria-pressed', String(audioModeIndex !== 0));
+  const suffix = audioModeIndex > 0 && !isAudioPlaying ? ' (paused)' : '';
+  badge.innerHTML = `🎧 ${AUDIO_MODES[audioModeIndex]}${suffix} <kbd data-k="A">⌥A</kbd>`;
+  // "playing" reflects actual audio output, not the saved preference.
+  badge.classList.toggle('playing', isAudioPlaying);
+  badge.setAttribute('aria-pressed', String(isAudioPlaying));
+  badge.setAttribute(
+    'aria-label',
+    `Focus audio: ${AUDIO_MODES[audioModeIndex]}${isAudioPlaying ? ', playing' : ', not playing'}`
+  );
 }
 
 export function stopAudio() {
   stopFocusAudio();
+  updateAudioBadge();
 }
 
 export function getAudioModeIndex() {
   return audioModeIndex;
+}
+
+export function getIsAudioPlaying() {
+  return isAudioPlaying;
 }
 
 export { AUDIO_MODES };

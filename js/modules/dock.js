@@ -4,6 +4,8 @@
 
 import { store } from './storage.js';
 import { escapeHTML, safeHostname, FALLBACK_ICON, showToast, createElement, normalizeUrl } from './core.js';
+import { getFaviconUrl, getLinkOpenMode, LINK_MODE_NEWTAB } from './theme.js';
+import { prepareModal, restoreModal, focusFirst } from './modal.js';
 
 let dragDockIndex = null;
 
@@ -18,11 +20,13 @@ export function renderDock() {
 
   list.querySelectorAll('.dynamic-dock').forEach(el => el.remove());
   const gmailLi = list.querySelector('.fixed-dock');
-  const dockData = store.get('DOCK') || [];
+  const dockData = Array.isArray(store.get('DOCK')) ? store.get('DOCK') : [];
+  const openInNewTab = getLinkOpenMode() === LINK_MODE_NEWTAB;
 
   const frag = document.createDocumentFragment();
 
   dockData.forEach((item, idx) => {
+    if (!item || typeof item !== 'object') return;
     const href = normalizeUrl(item.url);
     const li = createElement('li', {
       className: 'dynamic-dock',
@@ -32,20 +36,24 @@ export function renderDock() {
 
     li.style.setProperty('--c', item.color || 'var(--color-primary)');
     const domain = safeHostname(href);
-    const iconUrl = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=64`;
+    const iconUrl = getFaviconUrl(domain);
     const tooltip = document.body.classList.contains('edit-mode') ? `Click to Edit: ${item.name}` : item.name;
+    const targetAttrs = openInNewTab && href !== '#' ? ' target="_blank" rel="noopener noreferrer"' : '';
 
     li.innerHTML = `
-      <a href="${escapeHTML(href)}" title="${escapeHTML(tooltip)}">
+      <a href="${escapeHTML(href)}"${targetAttrs} title="${escapeHTML(tooltip)}">
         <img src="${iconUrl}" class="dock-icon" alt="${escapeHTML(item.name)}" onerror="this.onerror=null;this.src='${FALLBACK_ICON}';">
       </a>
-      <button type="button" class="delete-btn del-dock-btn" title="Delete App">×</button>
+      <button type="button" class="delete-btn del-dock-btn" title="Delete App" aria-label="Remove ${escapeHTML(item.name)}">×</button>
     `;
 
     li.querySelector('a').addEventListener('click', (e) => {
       if (document.body.classList.contains('edit-mode')) {
         e.preventDefault();
         openDockModal(idx);
+      } else if (href === '#') {
+        e.preventDefault();
+        showToast('Unsafe URL blocked');
       }
     });
 
@@ -117,6 +125,8 @@ function deleteDockItem(idx) {
 }
 
 export function openDockModal(editIdx = null) {
+  const modal = document.getElementById('dock-modal');
+  if (modal) prepareModal('dock-modal');
   const idxInput = document.getElementById('dock-edit-idx');
   const nameInput = document.getElementById('dock-site-name');
   const urlInput = document.getElementById('dock-site-url');
@@ -137,12 +147,19 @@ export function openDockModal(editIdx = null) {
     colorInput.value = '';
     if (titleEl) titleEl.textContent = 'ADD DOCK APP';
   }
-  document.getElementById('dock-modal').classList.add('show');
+  if (modal) {
+    modal.classList.add('show');
+    focusFirst('dock-modal');
+  }
   nameInput.focus();
 }
 
 export function closeDockModal() {
-  document.getElementById('dock-modal').classList.remove('show');
+  const modal = document.getElementById('dock-modal');
+  if (modal) {
+    modal.classList.remove('show');
+    restoreModal('dock-modal');
+  }
 }
 
 export function saveDockSite() {

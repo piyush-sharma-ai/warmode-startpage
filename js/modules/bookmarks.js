@@ -4,6 +4,8 @@
 
 import { store } from './storage.js';
 import { escapeHTML, safeHostname, FALLBACK_ICON, showToast, createElement, normalizeUrl } from './core.js';
+import { getFaviconUrl, getLinkOpenMode, LINK_MODE_NEWTAB } from './theme.js';
+import { prepareModal, restoreModal, focusFirst } from './modal.js';
 
 let dragSource = { c: null, l: null };
 
@@ -17,10 +19,13 @@ export function renderBookmarks() {
   if (!container) return;
   container.innerHTML = '';
 
-  const bookmarksData = store.get('BOOKMARKS');
+  const bookmarksData = Array.isArray(store.get('BOOKMARKS')) ? store.get('BOOKMARKS') : [];
   const isEditMode = document.body.classList.contains('edit-mode');
+  const openInNewTab = getLinkOpenMode() === LINK_MODE_NEWTAB;
 
   bookmarksData.forEach((section, cIdx) => {
+    if (!section || typeof section !== 'object') return;
+    const links = Array.isArray(section.links) ? section.links : [];
     const ul = createElement('ul', { dataset: { cidx: cIdx } });
 
     if (isEditMode) {
@@ -33,12 +38,13 @@ export function renderBookmarks() {
       <li class="col-title">
         <span ${isEditMode ? 'contenteditable="true" title="Click to rename category"' : ''} 
               onblur="window.updateColTitle?.(${cIdx}, this.innerText)" 
-              spellcheck="false">${escapeHTML(section.title)}</span>
-        <button type="button" class="edit-toggle add-btn" onclick="window.openSiteModal?.(${cIdx})" title="Add new link">+</button>
+              spellcheck="false">${escapeHTML(section.title || '// SECTION')}</span>
+        <button type="button" class="edit-toggle add-btn" onclick="window.openSiteModal?.(${cIdx})" title="Add new link" aria-label="Add new link">+</button>
       </li>
     `;
 
-    section.links.forEach((link, lIdx) => {
+    links.forEach((link, lIdx) => {
+      if (!link || typeof link !== 'object') return;
       const li = createElement('li', {
         className: 'bm-item',
         dataset: { cidx: String(cIdx), lidx: String(lIdx) },
@@ -47,20 +53,24 @@ export function renderBookmarks() {
 
       const href = normalizeUrl(link.url);
       const domain = safeHostname(href);
-      const iconUrl = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=64`;
+      const iconUrl = getFaviconUrl(domain);
+      const targetAttrs = openInNewTab && href !== '#' ? ' target="_blank" rel="noopener noreferrer"' : '';
 
       li.innerHTML = `
-        <a href="${escapeHTML(href)}" title="${isEditMode ? 'Click to Edit Link' : escapeHTML(link.url)}">
+        <a href="${escapeHTML(href)}"${targetAttrs} title="${isEditMode ? 'Click to Edit Link' : escapeHTML(link.url)}">
           <img src="${iconUrl}" class="favicon" alt="" onerror="this.onerror=null;this.src='${FALLBACK_ICON}';">
           ${escapeHTML(link.name)}
         </a>
-        <button type="button" class="delete-btn del-btn" title="Remove link">×</button>
+        <button type="button" class="delete-btn del-btn" title="Remove link" aria-label="Remove ${escapeHTML(link.name)}">×</button>
       `;
 
       li.querySelector('a').addEventListener('click', (e) => {
         if (isEditMode) {
           e.preventDefault();
           openSiteModal(cIdx, lIdx);
+        } else if (href === '#') {
+          e.preventDefault();
+          showToast('Unsafe URL blocked');
         }
       });
 
@@ -160,6 +170,8 @@ function deleteSite(colIndex, linkIndex) {
 }
 
 export function openSiteModal(colIndex, linkIndex = null) {
+  const modal = document.getElementById('site-modal');
+  if (modal) prepareModal('site-modal');
   document.getElementById('modal-section-idx').value = colIndex;
   const linkIdxInput = document.getElementById('modal-link-idx');
   const nameInput = document.getElementById('modal-site-name');
@@ -172,19 +184,26 @@ export function openSiteModal(colIndex, linkIndex = null) {
     linkIdxInput.value = String(linkIndex);
     nameInput.value = item.name;
     urlInput.value = item.url;
-    if (titleEl) titleEl.textContent = 'EDIT TARGET_NODE';
+    if (titleEl) titleEl.textContent = 'EDIT BOOKMARK';
   } else {
     linkIdxInput.value = '';
     nameInput.value = '';
     urlInput.value = '';
-    if (titleEl) titleEl.textContent = 'ADD NEW TARGET_NODE';
+    if (titleEl) titleEl.textContent = 'ADD BOOKMARK';
   }
-  document.getElementById('site-modal').classList.add('show');
+  if (modal) {
+    modal.classList.add('show');
+    focusFirst('site-modal');
+  }
   nameInput.focus();
 }
 
 export function closeSiteModal() {
-  document.getElementById('site-modal').classList.remove('show');
+  const modal = document.getElementById('site-modal');
+  if (modal) {
+    modal.classList.remove('show');
+    restoreModal('site-modal');
+  }
 }
 
 export function saveNewSite() {

@@ -46,8 +46,41 @@ function normalizeUrl(raw) {
 
 const FALLBACK_ICON = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%233fd9e8' stroke-width='2'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M3.6 9h16.8M3.6 15h16.8M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18'/%3E%3C/svg%3E";
 
+/**
+ * Build a local letter-icon data URI for a domain's initial, so no external
+ * favicon request is needed. Escapes the initial so it is safe inside SVG.
+ */
+function letterIcon(domain) {
+  const initial = String(domain ?? '')
+    .trim()
+    .charAt(0)
+    .toUpperCase() || '?';
+  const safe = escapeHTML(initial);
+  const svg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><rect width='24' height='24' fill='%23161B22' stroke='%2330363D' stroke-width='1'/><text x='12' y='16' font-family='monospace' font-size='13' font-weight='600' fill='%23E6EDF3' text-anchor='middle'>${safe}</text></svg>`;
+  return 'data:image/svg+xml;utf8,' + encodeURIComponent(svg);
+}
+
 function safeHostname(url) {
   try { return new URL(normalizeUrl(url)).hostname; } catch { return 'example.com'; }
+}
+
+function isSafeUrl(raw) {
+  return normalizeUrl(String(raw ?? '')) !== '#';
+}
+
+/**
+ * Expand `{{varName}}` template placeholders using a plain key->value map.
+ * Undefined variables are left untouched; values are never executed as code.
+ */
+function expandVars(text, varsMap) {
+  const str = String(text ?? '');
+  if (!varsMap || typeof varsMap !== 'object') return str;
+  return str.replace(/\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g, (match, name) => {
+    if (Object.prototype.hasOwnProperty.call(varsMap, name) && varsMap[name] !== undefined && varsMap[name] !== null) {
+      return String(varsMap[name]);
+    }
+    return match;
+  });
 }
 
 function safeLoadJSON(key, fallback) {
@@ -218,7 +251,10 @@ function throttle(fn, limit) {
     exports["escapeHTML"] = escapeHTML;
     exports["normalizeUrl"] = normalizeUrl;
     exports["FALLBACK_ICON"] = FALLBACK_ICON;
+    exports["letterIcon"] = letterIcon;
     exports["safeHostname"] = safeHostname;
+    exports["isSafeUrl"] = isSafeUrl;
+    exports["expandVars"] = expandVars;
     exports["safeLoadJSON"] = safeLoadJSON;
     exports["safeSaveJSON"] = safeSaveJSON;
     exports["showToast"] = showToast;
@@ -239,52 +275,89 @@ function throttle(fn, limit) {
 
 /**
  * Storage Module - Centralized data persistence
+ *
+ * Branding: all Warmode-owned localStorage keys use the `warmode_` prefix.
+ * Legacy `traichu_` keys (from before the rebrand) are read as a fallback and
+ * forward-ported to their `warmode_` equivalent the first time they are read.
+ * Existing warmode data is never overwritten by legacy data, so returning
+ * users keep all of their saved information across the rebrand.
  */
 
 
 
+const LEGACY_PREFIX = 'traichu_';
+const PREFIX = 'warmode_';
+
 const STORAGE_KEYS = {
-  DOCK: 'traichu_dock',
-  BOOKMARKS: 'traichu_bookmarks',
-  GMAILS: 'traichu_gmails',
-  CHEATS: 'traichu_cheats',
-  QUICK_TOOLS: 'traichu_quick_tools',
-  TODOS: 'traichu_todos',
-  HABITS: 'traichu_habits',
-  SNIPPETS: 'traichu_snippets',
-  THEME: 'traichu_theme',
-  HERO_GREET: 'traichu_hero_greet',
-  HERO_SUB: 'traichu_hero_sub',
-  PROMPT_USER: 'traichu_prompt_user',
-  PROMPT_PATH: 'traichu_prompt_path',
-  PROMPT_HASH: 'traichu_prompt_hash',
-  SCRATCHPAD: 'traichu_scratchpad',
-  FOCUS: 'traichu_focus',
-  HABIT_DATE: 'traichu_habit_date',
-  STREAK: 'traichu_streak',
-  AUDIO_MODE: 'traichu_audio_mode',
+  DOCK: 'warmode_dock',
+  BOOKMARKS: 'warmode_bookmarks',
+  GMAILS: 'warmode_gmails',
+  CHEATS: 'warmode_cheats',
+  QUICK_TOOLS: 'warmode_quick_tools',
+  TODOS: 'warmode_todos',
+  HABITS: 'warmode_habits',
+  SNIPPETS: 'warmode_snippets',
+  THEME: 'warmode_theme',
+  HERO_GREET: 'warmode_hero_greet',
+  HERO_SUB: 'warmode_hero_sub',
+  PROMPT_USER: 'warmode_prompt_user',
+  PROMPT_PATH: 'warmode_prompt_path',
+  PROMPT_HASH: 'warmode_prompt_hash',
+  SCRATCHPAD: 'warmode_scratchpad',
+  FOCUS: 'warmode_focus',
+  HABIT_DATE: 'warmode_habit_date',
+  STREAK: 'warmode_streak',
+  AUDIO_MODE: 'warmode_audio_mode',
+  POMO_STATE: 'warmode_pomo_state',
+  FOCUS_LEDGER: 'warmode_focus_ledger',
+  HABIT_LOG: 'warmode_habit_log',
+  TASKBAR_VIS: 'warmode_taskbar_vis',
+  FAVICON_MODE: 'warmode_favicon_mode',
+  LINK_OPEN_MODE: 'warmode_link_mode',
+  VARS: 'warmode_vars',
 };
+
+/** Convert a `warmode_*` storage key to its legacy `traichu_*` equivalent. */
+function legacyKeyFor(storageKey) {
+  if (typeof storageKey !== 'string' || !storageKey.startsWith(PREFIX)) return null;
+  return LEGACY_PREFIX + storageKey.slice(PREFIX.length);
+}
+
+/**
+ * Read a value from localStorage, forward-porting from the legacy `traichu_*`
+ * key when the `warmode_*` key is absent. Never overwrites existing warmode
+ * data. Returns the raw string (or null).
+ */
+function readWithLegacy(storageKey) {
+  let value = localStorage.getItem(storageKey);
+  if (value === null) {
+    const legacy = legacyKeyFor(storageKey);
+    if (legacy) {
+      value = localStorage.getItem(legacy);
+      if (value !== null) {
+        try { localStorage.setItem(storageKey, value); } catch (e) { /* best effort */ }
+      }
+    }
+  }
+  return value;
+}
 
 const DEFAULTS = {
   DOCK: [
-    { name: "Test App 1", url: "https://test.com", color: "var(--color-primary)" },
-    { name: "Example Dev", url: "https://example.com", color: "var(--color-warning)" },
     { name: "GitHub", url: "https://github.com", color: "var(--color-success)" },
-    { name: "MDN Docs", url: "https://developer.mozilla.org", color: "var(--color-primary)" }
+    { name: "MDN Web Docs", url: "https://developer.mozilla.org", color: "var(--color-primary)" },
+    { name: "Stack Overflow", url: "https://stackoverflow.com", color: "var(--color-warning)" },
+    { name: "DevDocs", url: "https://devdocs.io", color: "var(--color-primary)" }
   ],
   BOOKMARKS: [
-    { title: "// DEV_&_CODE", links: [{ name: "Test Site", url: "https://test.com" }, { name: "Example Portal", url: "https://example.com" }, { name: "GitHub", url: "https://github.com" }, { name: "StackOverflow", url: "https://stackoverflow.com" }] },
-    { title: "// CYBERSEC", links: [{ name: "Sec Lab Test", url: "https://test.com/lab" }, { name: "OWASP", url: "https://owasp.org" }, { name: "PortSwigger", url: "https://portswigger.net" }, { name: "Shodan", url: "https://www.shodan.io" }] },
-    { title: "// DOCS_&_TOOLS", links: [{ name: "Docs Test", url: "https://test.com/docs" }, { name: "MDN Web Docs", url: "https://developer.mozilla.org" }, { name: "DevDocs", url: "https://devdocs.io" }, { name: "CyberChef", url: "https://gchq.github.io/CyberChef/" }] },
-    { title: "// AI_&_MEDIA", links: [{ name: "AI Sandbox", url: "https://test.com/ai" }, { name: "ChatGPT", url: "https://chatgpt.com" }, { name: "Claude AI", url: "https://claude.ai" }, { name: "YouTube", url: "https://www.youtube.com" }] }
+    { title: "// DEV & CODE", links: [{ name: "GitHub", url: "https://github.com" }, { name: "MDN Web Docs", url: "https://developer.mozilla.org" }, { name: "Stack Overflow", url: "https://stackoverflow.com" }, { name: "DevDocs", url: "https://devdocs.io" }] },
+    { title: "// CYBERSEC", links: [{ name: "OWASP", url: "https://owasp.org" }, { name: "PortSwigger", url: "https://portswigger.net" }, { name: "Shodan", url: "https://www.shodan.io" }, { name: "CVE / NVD", url: "https://nvd.nist.gov" }] },
+    { title: "// DOCS & TOOLS", links: [{ name: "CyberChef", url: "https://gchq.github.io/CyberChef/" }, { name: "Google Dorks", url: "https://www.google.com" }, { name: "TryHackMe", url: "https://tryhackme.com" }, { name: "Hack The Box", url: "https://www.hackthebox.com" }] },
+    { title: "// AI & MEDIA", links: [{ name: "ChatGPT", url: "https://chatgpt.com" }, { name: "Claude AI", url: "https://claude.ai" }, { name: "Perplexity", url: "https://www.perplexity.ai" }, { name: "YouTube", url: "https://www.youtube.com" }] }
   ],
-  GMAILS: [
-    { name: "Primary Account", email: "user1@test.com", color: "#00897b", url: "" },
-    { name: "Work Mailbox", email: "work@test.com", color: "#3949ab", url: "" },
-    { name: "Security Lab", email: "admin@example.com", color: "#8e24aa", url: "" }
-  ],
+  GMAILS: [],
   CHEATS: {
-    "dorks": "GOOGLE DORKS CHEAT-SHEET:\n• site:test.com -> Limit search to a site\n• intitle:\"index of\" -> Find open directories\n• filetype:pdf / ext:sql -> Find specific extensions\n• inurl:admin / inurl:login -> Find admin panels\n• cache:test.com -> View Google's cached version\n• intext:\"password\" ext:env -> Find exposed .env files",
+    "dorks": "GOOGLE DORKS CHEAT-SHEET:\n• site:example.com -> Limit search to a site\n• intitle:\"index of\" -> Find open directories\n• filetype:pdf / ext:sql -> Find specific extensions\n• inurl:admin / inurl:login -> Find admin panels\n• cache:example.com -> View Google's cached version\n• intext:\"password\" ext:env -> Find exposed .env files",
     "sql": "SQLi & SQL CHEAT-SHEET:\n• ' OR 1=1-- -> Basic auth bypass\n• UNION SELECT null, user()-- -> Enum columns/data\n• SELECT * FROM t WHERE x=1 -> Read rows\n• JOIN t2 ON t.id=t2.id -> Combine tables\n• GROUP BY col HAVING COUNT(*)>1 -> Aggregate\n• ORDER BY col DESC LIMIT 10 -> Top rows",
     "linux": "LINUX / OFFSEC CHEAT-SHEET:\n• sudo -l -> Check sudo privileges\n• find / -perm -4000 2>/dev/null -> Find SUID binaries\n• crontab -l / cat /etc/crontab -> Check cron jobs\n• grep -rnw '/path' -e 'password' -> Search text deeply\n• ss -tulpn / netstat -tulpn -> Active listening ports\n• tar -czvf archive.tar.gz /folder -> Compress",
     "privesc": "LINUX PRIVESC CHECKLIST:\n• uname -a && cat /etc/os-release -> Kernel & OS\n• find / -writable -type d 2>/dev/null -> Writable dirs\n• getcap -r / 2>/dev/null -> File capabilities\n• cat ~/.bash_history -> Historical creds\n• ls -la /etc/passwd /etc/shadow -> File permissions\n• pspy64 -> Monitor processes without root",
@@ -309,18 +382,18 @@ const DEFAULTS = {
   ],
   TODOS: [],
   HABITS: [
-    { text: "Daily Coding / Problem Solving", done: false },
-    { text: "1 Hr Security / Dev Lab", done: false },
-    { text: "Deep Work Block (No Phone)", done: false }
+    { id: 'habit-1', text: "Daily Coding / Problem Solving", done: false },
+    { id: 'habit-2', text: "1 Hr Security / Dev Lab", done: false },
+    { id: 'habit-3', text: "Deep Work Block (No Phone)", done: false }
   ],
   SNIPPETS: [
-    { title: "TTY Shell Upgrade", code: "python3 -c 'import pty;pty.spawn(\"/bin/bash\")'" },
-    { title: "Fast Nmap All Ports", code: "nmap -p- --min-rate 1500 -sC -sV -oN scan.txt " },
-    { title: "Local HTTP Server", code: "python3 -m http.server 8000" }
+    { id: 'snip-1', title: "TTY Shell Upgrade", code: "python3 -c 'import pty;pty.spawn(\"/bin/bash\")'" },
+    { id: 'snip-2', title: "Fast Nmap All Ports", code: "nmap -p- --min-rate 1500 -sC -sV -oN scan.txt {{ip}}" },
+    { id: 'snip-3', title: "Local HTTP Server", code: "python3 -m http.server 8000" }
   ],
   THEME: 0,
-  HERO_GREET: 'Welcome Operator!',
-  HERO_SUB: 'Build things. Stay focused.',
+  HERO_GREET: 'Welcome',
+  HERO_SUB: 'Focused. Productive. Private.',
   PROMPT_USER: 'user@warmode',
   PROMPT_PATH: '~',
   PROMPT_HASH: '$',
@@ -329,6 +402,13 @@ const DEFAULTS = {
   HABIT_DATE: '',
   STREAK: 0,
   AUDIO_MODE: 0,
+  POMO_STATE: { startMs: 0, duration: 0, plannedDurationMs: 0, label: 'POMODORO', status: 'idle', remainingMs: 0 },
+  FOCUS_LEDGER: { sessions: [], totals: { overall: { sessions: 0, minutes: 0 }, daily: {} } },
+  HABIT_LOG: {},
+  TASKBAR_VIS: 'always',
+  FAVICON_MODE: 'off',
+  LINK_OPEN_MODE: 'current',
+  VARS: {},
 };
 
 class Store {
@@ -341,21 +421,33 @@ class Store {
   loadAll() {
     Object.entries(STORAGE_KEYS).forEach(([key, storageKey]) => {
       const defaultValue = DEFAULTS[key];
-      this.data[key] = safeLoadJSON(storageKey, defaultValue);
+      // readWithLegacy forward-ports any legacy traichu_* value into the
+      // warmode_* key on first read, so returning users keep their data.
+      const raw = readWithLegacy(storageKey);
+      this.data[key] = raw === null ? JSON.parse(JSON.stringify(defaultValue)) : safeLoadJSON(storageKey, defaultValue);
     });
   }
 
   get(key) {
-    return this.data[key];
+    return JSON.parse(JSON.stringify(this.data[key]));
   }
 
   set(key, value) {
-    this.data[key] = value;
     const storageKey = STORAGE_KEYS[key];
+    let ok = true;
     if (storageKey) {
-      safeSaveJSON(storageKey, value);
+      ok = safeSaveJSON(storageKey, value);
+      if (!ok) {
+        console.error(`Warmode: failed to persist ${storageKey}`);
+        // Keep memory in sync with what actually persisted; do not apply the
+        // unsaved value so the UI never diverges from localStorage.
+        this.notify(key, this.data[key]);
+        return false;
+      }
     }
+    this.data[key] = value;
     this.notify(key, value);
+    return ok;
   }
 
   subscribe(key, callback) {
@@ -390,9 +482,13 @@ class Store {
 
   importAll(data) {
     Object.entries(data).forEach(([storageKey, value]) => {
-      if (storageKey.startsWith('traichu_')) {
-        localStorage.setItem(storageKey, value);
-      }
+      // Ignore anything that is not a Warmode key, and refuse null/undefined
+      // (and the literal string "null") so a bad export can never write a
+      // corrupt sentinel that would crash collectors on load.
+      if (!storageKey.startsWith(PREFIX)) return;
+      if (value === null || value === undefined) return;
+      if (value === 'null') return;
+      localStorage.setItem(storageKey, value);
     });
     this.loadAll();
     Object.keys(this.data).forEach(key => this.notify(key, this.data[key]));
@@ -424,6 +520,8 @@ function restoreDefaultSites() {
 }
 
 const store = new Store();
+    exports["legacyKeyFor"] = legacyKeyFor;
+    exports["readWithLegacy"] = readWithLegacy;
     exports["restoreDefaultSites"] = restoreDefaultSites;
     exports["store"] = store;
     exports["STORAGE_KEYS"] = STORAGE_KEYS;
@@ -497,19 +595,37 @@ function getActiveCheatKey() {
 
   __def("shortcuts", function (module, exports, __req) {
     "use strict";
+    var modal = __req("modal");
+    var prepareModal = modal.prepareModal;
+    var restoreModal = modal.restoreModal;
+    var focusFirst = modal.focusFirst;
 
 /**
  * Shortcuts Module - Keyboard shortcuts modal
  */
 
+
+
 function toggleShortcutsModal() {
   const modal = document.getElementById('shortcuts-modal');
-  if (modal) modal.classList.toggle('show');
+  if (!modal) return;
+  const showing = !modal.classList.contains('show');
+  if (showing) {
+    prepareModal('shortcuts-modal');
+    modal.classList.add('show');
+    focusFirst('shortcuts-modal');
+  } else {
+    modal.classList.remove('show');
+    restoreModal('shortcuts-modal');
+  }
 }
 
 function closeShortcutsModal() {
   const modal = document.getElementById('shortcuts-modal');
-  if (modal) modal.classList.remove('show');
+  if (modal) {
+    modal.classList.remove('show');
+    restoreModal('shortcuts-modal');
+  }
 }
     exports["toggleShortcutsModal"] = toggleShortcutsModal;
     exports["closeShortcutsModal"] = closeShortcutsModal;
@@ -522,7 +638,7 @@ function closeShortcutsModal() {
  * Zen Mode Module - Hide/show panels for distraction-free focus
  */
 
-const ZEN_KEY = 'traichu_zen';
+const ZEN_KEY = 'warmode_zen';
 
 function isZenActive() {
   return document.body.classList.contains('zen-active');
@@ -651,8 +767,8 @@ function stopBreathingGuide() {
  */
 
 const DEFAULTS = {
-  greet: 'Welcome Operator!',
-  sub: 'Build things. Stay focused.',
+  greet: 'Welcome',
+  sub: 'Focused. Productive. Private.',
   user: 'user@warmode',
   path: '~',
   hash: '$',
@@ -674,23 +790,23 @@ function initHero() {
 }
 
 function loadHeroText() {
-  setText('greeting', localStorage.getItem('traichu_hero_greet') || DEFAULTS.greet);
-  setText('subline-text', localStorage.getItem('traichu_hero_sub') || DEFAULTS.sub);
-  setText('prompt-user', localStorage.getItem('traichu_prompt_user') || DEFAULTS.user);
-  setText('prompt-path', localStorage.getItem('traichu_prompt_path') || DEFAULTS.path);
-  setText('prompt-hash', localStorage.getItem('traichu_prompt_hash') || DEFAULTS.hash);
+  setText('greeting', localStorage.getItem('warmode_hero_greet') || DEFAULTS.greet);
+  setText('subline-text', localStorage.getItem('warmode_hero_sub') || DEFAULTS.sub);
+  setText('prompt-user', localStorage.getItem('warmode_prompt_user') || DEFAULTS.user);
+  setText('prompt-path', localStorage.getItem('warmode_prompt_path') || DEFAULTS.path);
+  setText('prompt-hash', localStorage.getItem('warmode_prompt_hash') || DEFAULTS.hash);
 }
 
 function saveHeroText() {
-  localStorage.setItem('traichu_hero_greet', getText('greeting', DEFAULTS.greet));
-  localStorage.setItem('traichu_hero_sub', getText('subline-text', DEFAULTS.sub));
-  localStorage.setItem('traichu_prompt_user', getText('prompt-user', DEFAULTS.user));
-  localStorage.setItem('traichu_prompt_path', getText('prompt-path', DEFAULTS.path));
-  localStorage.setItem('traichu_prompt_hash', getText('prompt-hash', DEFAULTS.hash));
+  localStorage.setItem('warmode_hero_greet', getText('greeting', DEFAULTS.greet));
+  localStorage.setItem('warmode_hero_sub', getText('subline-text', DEFAULTS.sub));
+  localStorage.setItem('warmode_prompt_user', getText('prompt-user', DEFAULTS.user));
+  localStorage.setItem('warmode_prompt_path', getText('prompt-path', DEFAULTS.path));
+  localStorage.setItem('warmode_prompt_hash', getText('prompt-hash', DEFAULTS.hash));
 
   // Keep the on-screen text in sync with what was actually persisted.
-  setText('greeting', localStorage.getItem('traichu_hero_greet'));
-  setText('subline-text', localStorage.getItem('traichu_hero_sub'));
+  setText('greeting', localStorage.getItem('warmode_hero_greet'));
+  setText('subline-text', localStorage.getItem('warmode_hero_sub'));
 }
     exports["initHero"] = initHero;
     exports["saveHeroText"] = saveHeroText;
@@ -750,23 +866,32 @@ function renderFocus() {
     "use strict";
     var core = __req("core");
     var showToast = core.showToast;
+    var storage = __req("storage");
+    var readWithLegacy = storage.readWithLegacy;
 
 /**
  * Audio Module - Focus soundscapes synthesised with the Web Audio API.
  *
+ * Playback-state separation:
+ *   - `audioModeIndex` is the user's saved PREFERENCE (persisted).
+ *   - `isAudioPlaying` reflects whether audio is actually outputting sound.
+ *
  * Browsers block AudioContext playback until a user gesture, so the saved
- * mode is restored to the *badge* only; audio actually starts on the first
- * explicit user action (cycleAudio / clicking the badge).
+ * mode is restored to the badge only; audio starts on the first explicit user
+ * action. Clicking the badge when a saved mode is not yet playing starts that
+ * saved mode first instead of skipping to the next mode.
  */
 
 
 
-const STORAGE_KEY = 'traichu_audio_mode';
+
+const STORAGE_KEY = 'warmode_audio_mode';
 const AUDIO_MODES = ['Off', 'Brown Noise', 'Pink Rain', '40Hz Gamma'];
 
 let audioCtx = null;
 let activeAudioNodes = [];
 let audioModeIndex = 0;
+let isAudioPlaying = false;
 
 function getAudioContext() {
   const Ctor = window.AudioContext || window.webkitAudioContext;
@@ -779,14 +904,19 @@ function getAudioContext() {
     }
   }
   if (audioCtx.state === 'suspended') {
-    audioCtx.resume().catch(() => {});
+    try {
+      const p = audioCtx.resume();
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    } catch (e) { /* autoplay policy */ }
   }
   return audioCtx;
 }
 
 function initAudio() {
-  const saved = parseInt(localStorage.getItem(STORAGE_KEY), 10);
+  const saved = parseInt(readWithLegacy(STORAGE_KEY), 10);
   audioModeIndex = Number.isFinite(saved) && saved >= 0 && saved < AUDIO_MODES.length ? saved : 0;
+  // Audio is NOT started here: browsers block playback until a user gesture.
+  isAudioPlaying = false;
   updateAudioBadge();
 }
 
@@ -796,6 +926,7 @@ function stopFocusAudio() {
     try { if (typeof n.disconnect === 'function') n.disconnect(); } catch (e) {}
   });
   activeAudioNodes = [];
+  isAudioPlaying = false;
 }
 
 function buildNoiseBuffer(ctx, modeIdx) {
@@ -832,87 +963,134 @@ function buildNoiseBuffer(ctx, modeIdx) {
 
 function startFocusAudio(modeIdx) {
   stopFocusAudio();
-  if (modeIdx === 0) return;
+  if (modeIdx === 0) return false;
 
   const ctx = getAudioContext();
   if (!ctx) {
     showToast('Web Audio unavailable in this browser');
-    return;
+    return false;
   }
 
-  const masterGain = ctx.createGain();
-  masterGain.gain.value = 0.14;
-  masterGain.connect(ctx.destination);
-  activeAudioNodes.push(masterGain);
+  try {
+    const masterGain = ctx.createGain();
+    masterGain.gain.value = 0.14;
+    masterGain.connect(ctx.destination);
+    activeAudioNodes.push(masterGain);
 
-  if (modeIdx === 1 || modeIdx === 2) {
-    const src = ctx.createBufferSource();
-    src.buffer = buildNoiseBuffer(ctx, modeIdx);
-    src.loop = true;
+    if (modeIdx === 1 || modeIdx === 2) {
+      const src = ctx.createBufferSource();
+      src.buffer = buildNoiseBuffer(ctx, modeIdx);
+      src.loop = true;
 
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.value = modeIdx === 1 ? 420 : 1200;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = modeIdx === 1 ? 420 : 1200;
 
-    src.connect(filter);
-    filter.connect(masterGain);
-    src.start(0);
-    activeAudioNodes.push(src, filter);
-  } else if (modeIdx === 3) {
-    // 40Hz gamma binaural: 200Hz left, 240Hz right → 40Hz beat.
-    const merger = ctx.createChannelMerger(2);
-    const oscL = ctx.createOscillator();
-    const oscR = ctx.createOscillator();
-    oscL.type = 'sine';
-    oscR.type = 'sine';
-    oscL.frequency.value = 200;
-    oscR.frequency.value = 240;
+      src.connect(filter);
+      filter.connect(masterGain);
+      src.start(0);
+      activeAudioNodes.push(src, filter);
+    } else if (modeIdx === 3) {
+      // 40Hz gamma binaural: 200Hz left, 240Hz right → 40Hz beat.
+      const merger = ctx.createChannelMerger(2);
+      const oscL = ctx.createOscillator();
+      const oscR = ctx.createOscillator();
+      oscL.type = 'sine';
+      oscR.type = 'sine';
+      oscL.frequency.value = 200;
+      oscR.frequency.value = 240;
 
-    const gainL = ctx.createGain();
-    const gainR = ctx.createGain();
-    gainL.gain.value = 0.5;
-    gainR.gain.value = 0.5;
+      const gainL = ctx.createGain();
+      const gainR = ctx.createGain();
+      gainL.gain.value = 0.5;
+      gainR.gain.value = 0.5;
 
-    oscL.connect(gainL);
-    gainL.connect(merger, 0, 0);
-    oscR.connect(gainR);
-    gainR.connect(merger, 0, 1);
-    merger.connect(masterGain);
-    oscL.start();
-    oscR.start();
-    activeAudioNodes.push(oscL, oscR, gainL, gainR, merger);
+      oscL.connect(gainL);
+      gainL.connect(merger, 0, 0);
+      oscR.connect(gainR);
+      gainR.connect(merger, 0, 1);
+      merger.connect(masterGain);
+      oscL.start();
+      oscR.start();
+      activeAudioNodes.push(oscL, oscR, gainL, gainR, merger);
+    }
+  } catch (e) {
+    stopFocusAudio();
+    showToast('Could not start focus audio');
+    return false;
   }
+
+  isAudioPlaying = true;
+  return true;
 }
 
 function cycleAudio() {
+  // If a non-Off mode was restored from storage after reload but is not yet
+  // playing, start THAT saved mode first instead of skipping it.
+  if (!isAudioPlaying && audioModeIndex > 0) {
+    const started = startFocusAudio(audioModeIndex);
+    if (!started) {
+      // If Web Audio is unavailable, still allow cycling the saved preference.
+      audioModeIndex = (audioModeIndex + 1) % AUDIO_MODES.length;
+      try { localStorage.setItem(STORAGE_KEY, String(audioModeIndex)); } catch (e) {}
+    }
+    updateAudioBadge();
+    showToast(`Focus Audio: ${AUDIO_MODES[audioModeIndex]}`);
+    return;
+  }
+
   audioModeIndex = (audioModeIndex + 1) % AUDIO_MODES.length;
-  localStorage.setItem(STORAGE_KEY, String(audioModeIndex));
+  try { localStorage.setItem(STORAGE_KEY, String(audioModeIndex)); } catch (e) {}
   startFocusAudio(audioModeIndex);
   updateAudioBadge();
   showToast(`Focus Audio: ${AUDIO_MODES[audioModeIndex]}`);
 }
 
+function toggleAudio() {
+  if (isAudioPlaying) {
+    stopFocusAudio();
+    updateAudioBadge();
+    showToast('Focus Audio: Off');
+  } else {
+    cycleAudio();
+  }
+}
+
 function updateAudioBadge() {
   const badge = document.getElementById('audio-status');
   if (!badge) return;
-  badge.innerHTML = `🎧 ${AUDIO_MODES[audioModeIndex]} <kbd>⌥A</kbd>`;
-  badge.classList.toggle('playing', audioModeIndex !== 0);
-  badge.setAttribute('aria-pressed', String(audioModeIndex !== 0));
+  const suffix = audioModeIndex > 0 && !isAudioPlaying ? ' (paused)' : '';
+  badge.innerHTML = `🎧 ${AUDIO_MODES[audioModeIndex]}${suffix} <kbd data-k="A">⌥A</kbd>`;
+  // "playing" reflects actual audio output, not the saved preference.
+  badge.classList.toggle('playing', isAudioPlaying);
+  badge.setAttribute('aria-pressed', String(isAudioPlaying));
+  badge.setAttribute(
+    'aria-label',
+    `Focus audio: ${AUDIO_MODES[audioModeIndex]}${isAudioPlaying ? ', playing' : ', not playing'}`
+  );
 }
 
 function stopAudio() {
   stopFocusAudio();
+  updateAudioBadge();
 }
 
 function getAudioModeIndex() {
   return audioModeIndex;
 }
 
+function getIsAudioPlaying() {
+  return isAudioPlaying;
+}
+
+
     exports["initAudio"] = initAudio;
     exports["startFocusAudio"] = startFocusAudio;
     exports["cycleAudio"] = cycleAudio;
+    exports["toggleAudio"] = toggleAudio;
     exports["stopAudio"] = stopAudio;
     exports["getAudioModeIndex"] = getAudioModeIndex;
+    exports["getIsAudioPlaying"] = getIsAudioPlaying;
     exports["AUDIO_MODES"] = AUDIO_MODES;
   });
 
@@ -922,16 +1100,18 @@ function getAudioModeIndex() {
     var store = storage.store;
     var core = __req("core");
     var showToast = core.showToast;
+    var FALLBACK_ICON = core.FALLBACK_ICON;
+    var letterIcon = core.letterIcon;
 
 /**
  * Theme Module - Curated dark palette system + light/dark mode toggle
  *
  * Architecture:
  *   - `DARK_THEMES` is an ordered list of premium dark palettes. The numeric
- *     index persisted in `traichu_theme` is the position in this list.
+ *     index persisted in `warmode_theme` is the position in this list.
  *   - `LIGHT_THEME` is applied when Dark Mode is switched off. It is NOT part
  *     of the cycle: cycling always lands back on a dark palette.
- *   - `traichu_theme_id` stores the resolved theme id so the inline pre-paint
+ *   - `warmode_theme_id` stores the resolved theme id so the inline pre-paint
  *     bootstrap in index.html can apply the palette before first paint
  *     (prevents a flash of the default theme).
  *   - All color values live in css/themes.css; this module only owns ids,
@@ -965,9 +1145,147 @@ const DARK_THEMES = [
 /** Applied when Dark Mode is off. Deliberately excluded from the cycle. */
 const LIGHT_THEME = { name: 'Daylight', id: 'daylight' };
 
-const THEME_INDEX_KEY = 'traichu_theme';
-const THEME_ID_KEY = 'traichu_theme_id';
-const DARK_MODE_KEY = 'traichu_dark';
+const THEME_INDEX_KEY = 'warmode_theme';
+const THEME_ID_KEY = 'warmode_theme_id';
+const DARK_MODE_KEY = 'warmode_dark';
+
+/** Favicon privacy modes. Defaults to 'off' (no external requests). */
+const FAVICON_MODE_OFF = 'off';
+const FAVICON_MODE_LETTER = 'letter';
+const FAVICON_MODE_GOOGLE = 'google';
+const FAVICON_MODE_KEY = 'warmode_favicon_mode';
+const FAVICON_MODES = [FAVICON_MODE_OFF, FAVICON_MODE_LETTER, FAVICON_MODE_GOOGLE];
+
+/** Google favicon service URL. Reveals the requested domain to that service. */
+function googleFaviconUrl(domain) {
+  return `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=64`;
+}
+
+/**
+ * Resolve the favicon URL for a domain according to the current privacy mode.
+ * 'off' and 'letter' never make an external request; 'google' does.
+ */
+function getFaviconUrl(domain) {
+  const mode = getFaviconMode();
+  if (mode === FAVICON_MODE_OFF) return FALLBACK_ICON;
+  if (mode === FAVICON_MODE_LETTER) return letterIcon(domain);
+  return googleFaviconUrl(domain);
+}
+
+function getFaviconMode() {
+  const raw = localStorage.getItem(FAVICON_MODE_KEY);
+  return FAVICON_MODES.includes(raw) ? raw : FAVICON_MODE_OFF;
+}
+
+function setFaviconMode(mode) {
+  if (!FAVICON_MODES.includes(mode)) return false;
+  localStorage.setItem(FAVICON_MODE_KEY, mode);
+  return true;
+}
+
+function cycleFaviconMode() {
+  const current = getFaviconMode();
+  const idx = FAVICON_MODES.indexOf(current);
+  const next = FAVICON_MODES[(idx + 1) % FAVICON_MODES.length];
+  setFaviconMode(next);
+  updateFaviconStatusUI();
+  return next;
+}
+
+const FAVICON_LABELS = {
+  [FAVICON_MODE_OFF]: 'Off',
+  [FAVICON_MODE_LETTER]: 'Letter',
+  [FAVICON_MODE_GOOGLE]: 'Google',
+};
+
+/** Refresh the favicon status badge text to reflect the current mode. */
+function updateFaviconStatusUI() {
+  const el = document.getElementById('favicon-status');
+  if (!el) return;
+  const mode = getFaviconMode();
+  el.textContent = `🌐 Favicon ${FAVICON_LABELS[mode]}`;
+  el.setAttribute(
+    'aria-label',
+    `Favicon privacy mode: ${FAVICON_LABELS[mode]} (Off / Local Letter / Google Favicon)`,
+  );
+}
+
+/** Initialise the favicon status badge on first load. */
+function initFaviconUI() {
+  updateFaviconStatusUI();
+}
+
+/* =========================================================
+   Link opening behaviour
+   ========================================================= */
+const LINK_MODE_CURRENT = 'current';
+const LINK_MODE_NEWTAB = 'newtab';
+const LINK_MODE_KEY = 'warmode_link_mode';
+const LINK_MODES = [LINK_MODE_CURRENT, LINK_MODE_NEWTAB];
+
+function getLinkOpenMode() {
+  const raw = localStorage.getItem(LINK_MODE_KEY);
+  return LINK_MODES.includes(raw) ? raw : LINK_MODE_CURRENT;
+}
+
+function setLinkOpenMode(mode) {
+  if (!LINK_MODES.includes(mode)) return false;
+  localStorage.setItem(LINK_MODE_KEY, mode);
+  return true;
+}
+
+function cycleLinkOpenMode() {
+  const current = getLinkOpenMode();
+  const idx = LINK_MODES.indexOf(current);
+  const next = LINK_MODES[(idx + 1) % LINK_MODES.length];
+  setLinkOpenMode(next);
+  updateLinkStatusUI();
+  return next;
+}
+
+const LINK_LABELS = {
+  [LINK_MODE_CURRENT]: 'Current tab',
+  [LINK_MODE_NEWTAB]: 'New tab',
+};
+
+/** Refresh the link-open-mode badge text. */
+function updateLinkStatusUI() {
+  const el = document.getElementById('link-status');
+  if (!el) return;
+  const mode = getLinkOpenMode();
+  el.textContent = `🔗 Links ${LINK_LABELS[mode]}`;
+  el.setAttribute(
+    'aria-label',
+    `Open links in: ${LINK_LABELS[mode]} (Current tab / New tab)`,
+  );
+}
+
+/** Initialise the link-open-mode badge on first load. */
+function initLinkUI() {
+  updateLinkStatusUI();
+}
+
+/**
+ * Open a URL respecting the saved link-opening preference and any modifier
+ * keys on the triggering event. Ctrl/Cmd+click always opens in a new tab.
+ * New-tab openings are isolated (opener = null) to avoid tabnabbing.
+ */
+function openLink(url, event) {
+  if (!url || url === '#') return;
+  const newTab =
+    getLinkOpenMode() === LINK_MODE_NEWTAB ||
+    (event && (event.ctrlKey || event.metaKey));
+  try {
+    if (newTab) {
+      const win = window.open(url, '_blank');
+      if (win) win.opener = null;
+    } else {
+      window.location.href = url;
+    }
+  } catch (e) {
+    window.location.href = url;
+  }
+}
 
 /** All selectable themes, exposed for UIs that list them. */
 const THEMES = [...DARK_THEMES, LIGHT_THEME];
@@ -1060,6 +1378,23 @@ function getActiveTheme() {
 }
     exports["DARK_THEMES"] = DARK_THEMES;
     exports["LIGHT_THEME"] = LIGHT_THEME;
+    exports["FAVICON_MODE_OFF"] = FAVICON_MODE_OFF;
+    exports["FAVICON_MODE_LETTER"] = FAVICON_MODE_LETTER;
+    exports["FAVICON_MODE_GOOGLE"] = FAVICON_MODE_GOOGLE;
+    exports["getFaviconUrl"] = getFaviconUrl;
+    exports["getFaviconMode"] = getFaviconMode;
+    exports["setFaviconMode"] = setFaviconMode;
+    exports["cycleFaviconMode"] = cycleFaviconMode;
+    exports["updateFaviconStatusUI"] = updateFaviconStatusUI;
+    exports["initFaviconUI"] = initFaviconUI;
+    exports["LINK_MODE_CURRENT"] = LINK_MODE_CURRENT;
+    exports["LINK_MODE_NEWTAB"] = LINK_MODE_NEWTAB;
+    exports["getLinkOpenMode"] = getLinkOpenMode;
+    exports["setLinkOpenMode"] = setLinkOpenMode;
+    exports["cycleLinkOpenMode"] = cycleLinkOpenMode;
+    exports["updateLinkStatusUI"] = updateLinkStatusUI;
+    exports["initLinkUI"] = initLinkUI;
+    exports["openLink"] = openLink;
     exports["THEMES"] = THEMES;
     exports["getThemeIndex"] = getThemeIndex;
     exports["isDarkMode"] = isDarkMode;
@@ -1075,19 +1410,63 @@ function getActiveTheme() {
     "use strict";
     var storage = __req("storage");
     var store = storage.store;
+    var STORAGE_KEYS = storage.STORAGE_KEYS;
     var core = __req("core");
     var showToast = core.showToast;
     var dayKey = core.dayKey;
+    var normalizeUrl = core.normalizeUrl;
 
 /**
  * Backup Module - Export / Import all WarMode data as JSON
- */
+ *
+ * Export shape:
+ *   {
+ *     app: "Warmode",
+ *     version: 1,
+ *     exportedAt: ISO_TIMESTAMP,
+ *     data: { [storageKey]: serializedValue, ... }
+ *   }
+ *
+ * Import validates the envelope (and supports legacy flat backups for backward
+ * compatibility) and validates each section independently before touching
+ * localStorage. Invalid sections are skipped without overwriting existing data,
+ * malformed/corrupt data is rejected, URLs are sanitized at the 
 
 
+const BACKUP_VERSION = 1;
+const EXTRA_KEYS = ['warmode_zen', 'warmode_dark', 'warmode_theme_id'];
 
+/** Keys stored as raw plain strings (not necessarily JSON-encoded). */
+const RAW_STRING_KEYS = new Set([
+  'warmode_zen',
+  'warmode_dark',
+  'warmode_theme_id',
+  'warmode_habit_date',
+  'warmode_favicon_mode',
+  'warmode_link_mode',
+  'warmode_hero_greet',
+  'warmode_hero_sub',
+  'warmode_prompt_user',
+  'warmode_prompt_path',
+  'warmode_prompt_hash',
+  'warmode_streak',
+  'warmode_audio_mode',
+  'warmode_theme',
+]);
+
+function collectPomoCounterKeys() {
+  const keys = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i);
+    if (k && k.startsWith('warmode_pomo_') && k !== STORAGE_KEYS.POMO_STATE) {
+      keys.push(k);
+    }
+  }
+  return keys;
+}
 
 function exportAllData() {
-  const payload = store.exportAll();
+  const payload = buildBackupPayload();
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -1098,6 +1477,246 @@ function exportAllData() {
   document.body.removeChild(a);
   setTimeout(() => URL.revokeObjectURL(url), 1000);
   showToast('Backup JSON Downloaded');
+}
+
+/** Build the backup payload object (separated for testing). */
+function buildBackupPayload() {
+  const data = {};
+
+  Object.values(STORAGE_KEYS).forEach((k) => {
+    const v = localStorage.getItem(k);
+    if (v !== null) data[k] = v;
+  });
+
+  EXTRA_KEYS.forEach((k) => {
+    const v = localStorage.getItem(k);
+    if (v !== null) data[k] = v;
+  });
+
+  collectPomoCounterKeys().forEach((k) => {
+    const v = localStorage.getItem(k);
+    if (v !== null) data[k] = v;
+  });
+
+  return {
+    app: 'Warmode',
+    version: BACKUP_VERSION,
+    exportedAt: new Date().toISOString(),
+    data,
+  };
+}
+
+function normalizeBackupKey(k) {
+  if (typeof k !== 'string') return null;
+  if (k.startsWith('warmode_')) return k;
+  if (k.startsWith('traichu_')) return 'warmode_' + k.slice('traichu_'.length);
+  return null;
+}
+
+function isSafeUrl(raw) {
+  return normalizeUrl(String(raw ?? '')) !== '#';
+}
+
+function sanitizeBookmarks(bookmarks) {
+  if (!Array.isArray(bookmarks)) return [];
+  return bookmarks.map((section) => {
+    if (!section || typeof section !== 'object') return { title: '// SECTION', links: [] };
+    const links = Array.isArray(section.links)
+      ? section.links.filter((l) => l && typeof l === 'object')
+      : [];
+    return {
+      title: typeof section.title === 'string' ? section.title : '// SECTION',
+      links: links.map((l) => ({
+        name: typeof l.name === 'string' ? l.name : 'Link',
+        url: isSafeUrl(l.url) ? normalizeUrl(l.url) : '#',
+      })),
+    };
+  });
+}
+
+function sanitizeDock(dock) {
+  if (!Array.isArray(dock)) return [];
+  return dock
+    .filter((d) => d && typeof d === 'object')
+    .map((d) => ({
+      name: typeof d.name === 'string' ? d.name : 'App',
+      url: isSafeUrl(d.url) ? normalizeUrl(d.url) : '#',
+      color: typeof d.color === 'string' && (/^#[0-9a-fA-F]{3,8}$/.test(d.color) || d.color.startsWith('var(--'))
+        ? d.color
+        : 'var(--color-primary)',
+    }));
+}
+
+function sanitizeGmails(gmails) {
+  if (!Array.isArray(gmails)) return [];
+  return gmails
+    .filter((g) => g && typeof g === 'object')
+    .map((g) => ({
+      name: typeof g.name === 'string' ? g.name : '',
+      email: typeof g.email === 'string' ? g.email : '',
+      color: typeof g.color === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(g.color) ? g.color : '#00897b',
+      url: g.url && typeof g.url === 'string' && g.url.trim()
+        ? (isSafeUrl(g.url) ? normalizeUrl(g.url) : '')
+        : '',
+    }));
+}
+
+function validateSection(key, value) {
+  switch (key) {
+    case STORAGE_KEYS.TODOS:
+    case STORAGE_KEYS.HABITS:
+    case STORAGE_KEYS.SNIPPETS:
+    case STORAGE_KEYS.DOCK:
+    case STORAGE_KEYS.GMAILS:
+    case STORAGE_KEYS.QUICK_TOOLS:
+    case STORAGE_KEYS.BOOKMARKS:
+      return Array.isArray(value);
+    case STORAGE_KEYS.CHEATS:
+    case STORAGE_KEYS.HABIT_LOG:
+    case STORAGE_KEYS.VARS:
+      return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+    case STORAGE_KEYS.THEME:
+    case STORAGE_KEYS.AUDIO_MODE:
+    case STORAGE_KEYS.STREAK:
+      return typeof value === 'number' && Number.isFinite(value);
+    case STORAGE_KEYS.POMO_STATE:
+      return Boolean(value && typeof value === 'object' && !Array.isArray(value) && typeof value.status === 'string');
+    case STORAGE_KEYS.FOCUS_LEDGER:
+      return Boolean(value && typeof value === 'object' && !Array.isArray(value) && Array.isArray(value.sessions));
+    case STORAGE_KEYS.FOCUS:
+    case STORAGE_KEYS.SCRATCHPAD:
+    case STORAGE_KEYS.HERO_GREET:
+    case STORAGE_KEYS.HERO_SUB:
+    case STORAGE_KEYS.PROMPT_USER:
+    case STORAGE_KEYS.PROMPT_PATH:
+    case STORAGE_KEYS.PROMPT_HASH:
+    case STORAGE_KEYS.HABIT_DATE:
+    case STORAGE_KEYS.TASKBAR_VIS:
+    case STORAGE_KEYS.FAVICON_MODE:
+    case STORAGE_KEYS.LINK_OPEN_MODE:
+      return typeof value === 'string';
+    default:
+      return true;
+  }
+}
+
+/**
+ * Import a backup from raw JSON text (separated for testing).
+ * Returns { ok, warnings, reason }. Never executes imported content.
+ */
+function importBackup(text) {
+  let root;
+  try {
+    root = JSON.parse(text);
+  } catch {
+    return { ok: false, reason: 'Not valid JSON' };
+  }
+
+  if (!root || typeof root !== 'object' || Array.isArray(root)) {
+    return { ok: false, reason: 'Top level must be an object' };
+  }
+
+  let rawEntries;
+
+  if ('app' in root || 'version' in root || 'data' in root) {
+    if (root.app !== 'Warmode') {
+      return { ok: false, reason: 'Not a Warmode export' };
+    }
+    const version = Number(root.version);
+    if (!Number.isFinite(version) || version < 1) {
+      return { ok: false, reason: 'Unsupported backup version' };
+    }
+    if (!root.data || typeof root.data !== 'object' || Array.isArray(root.data)) {
+      return { ok: false, reason: 'Missing data section' };
+    }
+    rawEntries = root.data;
+  } else {
+    // Backward-compatible support for legacy flat backups ({ warmode_*: ... } or { traichu_*: ... }).
+    const keys = Object.keys(root);
+    const hasWarmodeKeys = keys.some((k) => k.startsWith('warmode_') || k.startsWith('traichu_'));
+    if (!hasWarmodeKeys) {
+      return { ok: false, reason: 'Not a Warmode export' };
+    }
+    rawEntries = root;
+  }
+
+  const toStore = {};
+  const warnings = [];
+
+  Object.entries(rawEntries).forEach(([origKey, rawVal]) => {
+    const key = normalizeBackupKey(origKey);
+    if (!key) return;
+    if (typeof rawVal !== 'string' || rawVal === 'null') {
+      warnings.push(key);
+      return;
+    }
+
+    // Dynamic daily pomo counter keys (warmode_pomo_YYYY-MM-DD).
+    if (key.startsWith('warmode_pomo_') && key !== STORAGE_KEYS.POMO_STATE) {
+      const n = Number(rawVal);
+      if (Number.isFinite(n) && n >= 0) {
+        toStore[key] = String(Math.floor(n));
+      } else {
+        warnings.push(key);
+      }
+      return;
+    }
+
+    // Try JSON.parse; if it fails, allow plain strings for known raw-string keys.
+    let parsed;
+    let isJson = true;
+    try {
+      parsed = JSON.parse(rawVal);
+    } catch {
+      isJson = false;
+      parsed = rawVal;
+    }
+
+    if (!isJson) {
+      if (RAW_STRING_KEYS.has(key)) {
+        toStore[key] = rawVal;
+      } else {
+        warnings.push(key);
+      }
+      return;
+    }
+
+    if (key === STORAGE_KEYS.BOOKMARKS) {
+      if (!Array.isArray(parsed)) { warnings.push(key); return; }
+      toStore[key] = JSON.stringify(sanitizeBookmarks(parsed));
+      return;
+    }
+    if (key === STORAGE_KEYS.DOCK) {
+      if (!Array.isArray(parsed)) { warnings.push(key); return; }
+      toStore[key] = JSON.stringify(sanitizeDock(parsed));
+      return;
+    }
+    if (key === STORAGE_KEYS.GMAILS) {
+      if (!Array.isArray(parsed)) { warnings.push(key); return; }
+      toStore[key] = JSON.stringify(sanitizeGmails(parsed));
+      return;
+    }
+
+    if (!validateSection(key, parsed)) {
+      warnings.push(key);
+      return;
+    }
+
+    toStore[key] = RAW_STRING_KEYS.has(key) && typeof parsed === 'string'
+      ? parsed
+      : JSON.stringify(parsed);
+  });
+
+  try {
+    Object.entries(toStore).forEach(([k, v]) => localStorage.setItem(k, v));
+  } catch (e) {
+    return { ok: false, reason: 'Storage quota exceeded while restoring backup' };
+  }
+
+  store.loadAll();
+  Object.keys(store.data).forEach((k) => store.notify(k, store.data[k]));
+
+  return { ok: true, warnings };
 }
 
 function triggerImportData() {
@@ -1112,27 +1731,24 @@ function importAllData(e) {
 
   const reader = new FileReader();
   reader.onload = (ev) => {
-    try {
-      const data = JSON.parse(ev.target.result);
-      if (!data || typeof data !== 'object' || Array.isArray(data)) {
-        throw new Error('not an object');
-      }
-      const known = Object.keys(data).filter(k => k.startsWith('traichu_'));
-      if (known.length === 0) {
-        showToast('Invalid Backup JSON');
-        return;
-      }
-      store.importAll(data);
-      showToast('Backup Restored! Reloading...');
+    const result = importBackup(ev.target.result);
+    if (result.ok) {
+      const msg = result.warnings.length
+        ? 'Backup Restored! (some sections skipped) Reloading...'
+        : 'Backup Restored! Reloading...';
+      showToast(msg);
       setTimeout(() => window.location.reload(), 900);
-    } catch (err) {
-      showToast('Invalid Backup JSON');
+    } else {
+      showToast('Import failed: ' + result.reason);
     }
   };
   reader.onerror = () => showToast('Could not read backup file');
   reader.readAsText(file);
 }
+
     exports["exportAllData"] = exportAllData;
+    exports["buildBackupPayload"] = buildBackupPayload;
+    exports["importBackup"] = importBackup;
     exports["triggerImportData"] = triggerImportData;
     exports["importAllData"] = importAllData;
   });
@@ -1141,9 +1757,11 @@ function importAllData(e) {
     "use strict";
     var storage = __req("storage");
     var store = storage.store;
+    var readWithLegacy = storage.readWithLegacy;
     var core = __req("core");
     var showToast = core.showToast;
     var dayKey = core.dayKey;
+    var debounce = core.debounce;
     var backup = __req("backup");
     var exportAllData = backup.exportAllData;
     var triggerImportData = backup.triggerImportData;
@@ -1157,7 +1775,7 @@ function importAllData(e) {
 
 
 
-const SCRATCHPAD_KEY = 'traichu_scratchpad';
+const SCRATCHPAD_KEY = 'warmode_scratchpad';
 
 function initScratchpad() {
   const sp = document.getElementById('scratchpad');
@@ -1166,8 +1784,15 @@ function initScratchpad() {
   sp.value = store.get('SCRATCHPAD') || '';
   updateScratchpadStats();
 
+  const saveScratchpad = debounce((value) => {
+    const ok = store.set('SCRATCHPAD', value);
+    if (!ok) {
+      showToast('Storage full — scratchpad changes were not saved');
+    }
+  }, 300);
+
   sp.addEventListener('input', (e) => {
-    store.set('SCRATCHPAD', e.target.value);
+    saveScratchpad(e.target.value);
     updateScratchpadStats();
   });
 
@@ -1228,7 +1853,7 @@ function renderPomoChart() {
   let maxVal = 4;
   for (let i = 6; i >= 0; i--) {
     const d = new Date(Date.now() - i * 864e5);
-    const count = +localStorage.getItem('traichu_pomo_' + dayKey(d)) || 0;
+    const count = +readWithLegacy('warmode_pomo_' + dayKey(d)) || 0;
     if (count > maxVal) maxVal = count;
     const lbl = d.toLocaleDateString('en-US', { weekday: 'narrow' });
     days.push({ lbl, count });
@@ -1258,15 +1883,118 @@ function renderPomoChart() {
     exports["importAllData"] = importAllData;
   });
 
+  __def("modal", function (module, exports, __req) {
+    "use strict";
+
+/**
+ * Modal Module - Accessible focus management for the app's modal dialogs.
+ *
+ * Responsibilities:
+ *   - remember which element had focus when a modal opened (the trigger), so
+ *     focus can be returned to it on close;
+ *   - trap Tab/Shift+Tab within the open modal so keyboard focus never escapes
+ *     to the background;
+ *   - optionally move focus into the modal for dialogs that don't focus their
+ *     own first field.
+ *
+ * The show/hide toggle (.show class) is owned by each module; this module only
+ * wraps focus behaviour, so it can be layered onto the existing open/close
+ * functions without changing their DOM logic.
+ */
+
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]), ' +
+  'textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+const lastFocused = new Map();
+
+function isVisible(el) {
+  return !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
+}
+
+function focusableEls(modal) {
+  return Array.from(modal.querySelectorAll(FOCUSABLE)).filter(isVisible);
+}
+
+function trapKeydown(e) {
+  if (e.key !== 'Tab') return;
+  const modal = e.currentTarget;
+  const els = focusableEls(modal);
+  if (els.length === 0) {
+    e.preventDefault();
+    if (typeof modal.focus === 'function') modal.focus({ preventScroll: true });
+    return;
+  }
+  const first = els[0];
+  const last = els[els.length - 1];
+  if (e.shiftKey) {
+    if (document.activeElement === first) {
+      e.preventDefault();
+      last.focus({ preventScroll: true });
+    }
+  } else {
+    if (document.activeElement === last) {
+      e.preventDefault();
+      first.focus({ preventScroll: true });
+    }
+  }
+}
+
+/**
+ * Prepare a modal for opening: remember the trigger and attach the Tab trap.
+ * Call BEFORE moving focus into the modal so the trigger is captured.
+ */
+function prepareModal(modalId) {
+  const modal = document.getElementById(modalId);
+  if (!modal) return;
+  lastFocused.set(modalId, document.activeElement);
+  modal.addEventListener('keydown', trapKeydown);
+}
+
+/**
+ * Restore focus to the trigger and remove the Tab trap. Call when a modal
+ * closes (from any path: close button, Escape, backdrop click).
+ */
+function restoreModal(modalId) {
+  const modal = document.getElementById(modalId);
+  if (modal) modal.removeEventListener('keydown', trapKeydown);
+  const prev = lastFocused.get(modalId);
+  lastFocused.delete(modalId);
+  if (prev && typeof prev.focus === 'function' && document.contains(prev)) {
+    prev.focus({ preventScroll: true });
+  }
+}
+
+/** Move focus to the first focusable element inside a modal (for dialogs that
+ *  don't focus their own field, e.g. the shortcuts cheat-sheet). */
+function focusFirst(modalId) {
+  const modal = document.getElementById(modalId);
+  if (!modal) return;
+  const first = focusableEls(modal)[0];
+  if (first) {
+    first.focus({ preventScroll: true });
+  } else {
+    modal.setAttribute('tabindex', '-1');
+    modal.focus({ preventScroll: true });
+  }
+}
+
+    exports["prepareModal"] = prepareModal;
+    exports["restoreModal"] = restoreModal;
+    exports["focusFirst"] = focusFirst;
+  });
+
   __def("widget", function (module, exports, __req) {
     "use strict";
     var storage = __req("storage");
     var store = storage.store;
+    var readWithLegacy = storage.readWithLegacy;
     var core = __req("core");
     var escapeHTML = core.escapeHTML;
     var showToast = core.showToast;
     var dayKey = core.dayKey;
     var copyText = core.copyText;
+    var expandVars = core.expandVars;
 
 /**
  * Widget Module - Tasks, Habits, Snippets
@@ -1276,6 +2004,27 @@ function renderPomoChart() {
 
 
 const PRIORITY_WEIGHT = { h: 3, m: 2, l: 1 };
+
+// Pending safe-edit state. An item is never removed from storage when the
+// user clicks Edit; it is only updated when the user confirms with Enter.
+let editState = null;
+
+function nextId() {
+  return (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function')
+    ? crypto.randomUUID()
+    : Date.now().toString(36) + Math.random().toString(36).slice(2, 9);
+}
+
+function activeInput() {
+  return editState ? document.getElementById(editState.type + '-input') : null;
+}
+
+function cancelEdit() {
+  if (!editState) return;
+  const input = activeInput();
+  if (input) input.value = '';
+  editState = null;
+}
 
 function initWidget() {
   renderTodos();
@@ -1314,15 +2063,10 @@ function parsePriority(rawText) {
   return { text: clean || String(rawText).trim(), prio };
 }
 
-/* ========== TODOS ========== */
-function renderTodos() {
-  const list = document.getElementById('todo-list');
-  if (!list) return;
-  const countEl = document.getElementById('todo-count');
-
-  const todos = store.get('TODOS') || [];
-  // Non-mutating sort so the store keeps insertion order.
-  const sorted = todos
+/** Pure non-mutating sort helper for todos (incomplete first, then high->med->low->none). */
+function sortTodos(todos) {
+  if (!Array.isArray(todos)) return [];
+  return todos
     .map((t, i) => ({ t, i }))
     .sort((a, b) => {
       const doneDiff = (a.t.done ? 1 : 0) - (b.t.done ? 1 : 0);
@@ -1330,8 +2074,17 @@ function renderTodos() {
       const prioDiff = (PRIORITY_WEIGHT[b.t.prio] || 0) - (PRIORITY_WEIGHT[a.t.prio] || 0);
       if (prioDiff !== 0) return prioDiff;
       return a.i - b.i;
-    })
-    .map(x => x.t);
+    });
+}
+
+/* ========== TODOS ========== */
+function renderTodos() {
+  const list = document.getElementById('todo-list');
+  if (!list) return;
+  const countEl = document.getElementById('todo-count');
+
+  const todos = store.get('TODOS') || [];
+  const sorted = sortTodos(todos);
 
   const doneCount = todos.filter(t => t.done).length;
   if (countEl) countEl.textContent = todos.length ? `(${doneCount}/${todos.length})` : '';
@@ -1339,7 +2092,7 @@ function renderTodos() {
   list.innerHTML = '';
   const frag = document.createDocumentFragment();
 
-  todos.forEach((t, i) => {
+  sorted.forEach(({ t, i }) => {
     const li = document.createElement('li');
     li.className = t.done ? 'todo-done' : '';
     const pill = t.prio
@@ -1352,8 +2105,8 @@ function renderTodos() {
         <span>${escapeHTML(t.text)}</span>
       </label>
       <div class="row-actions">
-        <button type="button" class="delete-btn del-row-btn" data-idx="${i}" data-act="edit" title="Edit task">✏️</button>
-        <button type="button" class="delete-btn del-row-btn" data-idx="${i}" data-act="del" title="Delete task">×</button>
+        <button type="button" class="delete-btn del-row-btn" data-idx="${i}" data-act="edit" title="Edit task" aria-label="Edit task ${escapeHTML(t.text)}">✏️</button>
+        <button type="button" class="delete-btn del-row-btn" data-idx="${i}" data-act="del" title="Delete task" aria-label="Delete task ${escapeHTML(t.text)}">×</button>
       </div>
     `;
     frag.appendChild(li);
@@ -1362,45 +2115,66 @@ function renderTodos() {
 }
 
 function addTodo(e) {
+  if (e.key === 'Escape') { cancelEdit(); e.preventDefault(); return; }
   if (e.key !== 'Enter') return;
   e.preventDefault();
   const raw = e.target.value.trim();
-  if (!raw) return;
+  if (!raw) { if (editState) cancelEdit(); return; }
   const { text, prio } = parsePriority(raw);
-  const todos = store.get('TODOS');
-  todos.push({ text, prio, done: false });
+
+  if (editState && editState.type === 'todo') {
+    const todos = store.get('TODOS') || [];
+    let idx = editState.id ? todos.findIndex(t => t.id === editState.id) : -1;
+    if (idx < 0 && todos[editState.index]) idx = editState.index;
+    if (idx >= 0) {
+      const id = todos[idx].id || editState.id || nextId();
+      todos[idx] = { ...todos[idx], id, text, prio, done: todos[idx].done };
+      store.set('TODOS', todos);
+    }
+    editState = null;
+    e.target.value = '';
+    return;
+  }
+
+  const todos = store.get('TODOS') || [];
+  todos.push({ id: nextId(), text, prio, done: false });
   store.set('TODOS', todos);
   e.target.value = '';
 }
 
 function editTodo(i) {
-  const todos = store.get('TODOS');
+  const todos = store.get('TODOS') || [];
   const item = todos[i];
   if (!item) return;
   const input = document.getElementById('todo-input');
   if (!input) return;
+  if (!item.id) {
+    item.id = nextId();
+    store.set('TODOS', todos);
+  }
   input.value = item.text + (item.prio ? ` !${item.prio}` : '');
-  todos.splice(i, 1);
-  store.set('TODOS', todos);
+  // Original item stays in storage. Only Enter (save) or Escape (cancel) mutates it.
+  editState = { type: 'todo', id: item.id, index: i, original: { text: item.text, prio: item.prio, done: item.done } };
   input.focus();
+  if (typeof input.select === 'function') input.select();
 }
 
 function toggleTodo(i) {
-  const todos = store.get('TODOS');
+  const todos = store.get('TODOS') || [];
   if (!todos[i]) return;
   todos[i].done = !todos[i].done;
   store.set('TODOS', todos);
 }
 
 function deleteTodo(i) {
-  const todos = store.get('TODOS');
+  const todos = store.get('TODOS') || [];
   if (!todos[i]) return;
   todos.splice(i, 1);
   store.set('TODOS', todos);
 }
 
 function clearDoneTodos() {
-  const todos = store.get('TODOS');
+  const todos = store.get('TODOS') || [];
   const remaining = todos.filter(t => !t.done);
   if (remaining.length === todos.length) {
     showToast('No completed tasks to clear');
@@ -1410,43 +2184,80 @@ function clearDoneTodos() {
   showToast('Cleared completed tasks');
 }
 
+function prevDayKey(dateKeyStr) {
+  const [y, m, d] = dateKeyStr.split('-').map(Number);
+  const date = new Date(y, m - 1, d);
+  date.setDate(date.getDate() - 1);
+  return dayKey(date);
+}
+
+function habitLog() {
+  return store.get('HABIT_LOG') || {};
+}
+
+function saveHabitLog(log) {
+  store.set('HABIT_LOG', log);
+}
+
+/**
+ * Predictable streak calculation.
+ * Streak = number of consecutive days ending on `throughDate` where all
+ * habits were completed. Returns 0 when throughDate itself is incomplete,
+ * so simply opening the app never preserves a streak incorrectly.
+ */
+function computeStreak(log, throughDate = dayKey(new Date())) {
+  if (!log || typeof log !== 'object') return 0;
+  let streak = 0;
+  let d = throughDate;
+  while (log[d] === true) {
+    streak += 1;
+    d = prevDayKey(d);
+  }
+  return streak;
+}
+
+const nextStreak = computeStreak;
+
 /* ========== HABITS ========== */
 function checkDailyHabitReset() {
   const today = dayKey(new Date());
-  const lastDate = localStorage.getItem('traichu_habit_date');
+  const lastDate = readWithLegacy('warmode_habit_date');
   const habits = store.get('HABITS') || [];
+  const log = habitLog();
+
+  // Mark today incomplete until the user completes all habits.
+  if (!(today in log)) {
+    log[today] = false;
+    saveHabitLog(log);
+  }
 
   if (lastDate && lastDate !== today) {
-    const allCompletedYesterday = habits.length > 0 && habits.every(h => h.done);
-    let streak = +localStorage.getItem('traichu_streak') || 0;
-    const yesterday = dayKey(new Date(Date.now() - 864e5));
-    if (lastDate === yesterday && allCompletedYesterday) {
-      streak += 1;
-    } else if (lastDate !== yesterday) {
-      streak = 0;
+    if (!(lastDate in log)) {
+      log[lastDate] = habits.length > 0 && habits.every(h => h.done);
+      saveHabitLog(log);
     }
-    localStorage.setItem('traichu_streak', String(streak));
     habits.forEach(h => { h.done = false; });
     store.set('HABITS', habits);
   }
-  localStorage.setItem('traichu_habit_date', today);
+  try { localStorage.setItem('warmode_habit_date', today); } catch (e) {}
+  const streak = computeStreak(log, today);
+  try { localStorage.setItem('warmode_streak', String(streak)); } catch (e) {}
+  updateStreakBadge();
 }
 
 function updateStreakBadge() {
   const badge = document.getElementById('streak-badge');
   if (!badge) return;
-  const streak = +localStorage.getItem('traichu_streak') || 0;
+  const streak = +readWithLegacy('warmode_streak') || 0;
   const habits = store.get('HABITS') || [];
   const allDoneToday = habits.length > 0 && habits.every(h => h.done);
-  const effective = streak + (allDoneToday ? 1 : 0);
 
-  badge.textContent = `🔥 ${effective}d`;
-  badge.dataset.active = String(effective > 0);
-  badge.title = effective > 0
-    ? `${effective} day${effective === 1 ? '' : 's'} of completing every habit`
+  badge.textContent = `🔥 ${streak}d`;
+  badge.dataset.active = String(streak > 0);
+  badge.title = streak > 0
+    ? `${streak} day${streak === 1 ? '' : 's'} of completing every habit`
     : 'Complete every habit today to start a streak';
-  // A dormant streak is visual noise: hide it until it means something.
-  badge.hidden = effective === 0 && !allDoneToday;
+  badge.hidden = streak === 0 && !allDoneToday;
 }
 
 function renderHabits() {
@@ -1466,8 +2277,8 @@ function renderHabits() {
         <span>${escapeHTML(h.text)}</span>
       </label>
       <div class="row-actions">
-        <button type="button" class="delete-btn del-row-btn" data-idx="${i}" data-act="edit" title="Edit habit">✏️</button>
-        <button type="button" class="delete-btn del-row-btn" data-idx="${i}" data-act="del" title="Delete habit">×</button>
+        <button type="button" class="delete-btn del-row-btn" data-idx="${i}" data-act="edit" title="Edit habit" aria-label="Edit habit ${escapeHTML(h.text)}">✏️</button>
+        <button type="button" class="delete-btn del-row-btn" data-idx="${i}" data-act="del" title="Delete habit" aria-label="Delete habit ${escapeHTML(h.text)}">×</button>
       </div>
     `;
     frag.appendChild(li);
@@ -1477,37 +2288,65 @@ function renderHabits() {
 }
 
 function addHabit(e) {
+  if (e.key === 'Escape') { cancelEdit(); e.preventDefault(); return; }
   if (e.key !== 'Enter') return;
   e.preventDefault();
   const val = e.target.value.trim();
-  if (!val) return;
-  const habits = store.get('HABITS');
-  habits.push({ text: val, done: false });
+  if (!val) { if (editState) cancelEdit(); return; }
+
+  if (editState && editState.type === 'habit') {
+    const habits = store.get('HABITS') || [];
+    let idx = editState.id ? habits.findIndex(h => h.id === editState.id) : -1;
+    if (idx < 0 && habits[editState.index]) idx = editState.index;
+    if (idx >= 0) {
+      const id = habits[idx].id || editState.id || nextId();
+      habits[idx] = { ...habits[idx], id, text: val, done: habits[idx].done };
+      store.set('HABITS', habits);
+    }
+    editState = null;
+    e.target.value = '';
+    return;
+  }
+
+  const habits = store.get('HABITS') || [];
+  habits.push({ id: nextId(), text: val, done: false });
   store.set('HABITS', habits);
   e.target.value = '';
 }
 
 function editHabit(i) {
-  const habits = store.get('HABITS');
+  const habits = store.get('HABITS') || [];
   const item = habits[i];
   if (!item) return;
   const input = document.getElementById('habit-input');
   if (!input) return;
+  if (!item.id) {
+    item.id = nextId();
+    store.set('HABITS', habits);
+  }
   input.value = item.text;
-  habits.splice(i, 1);
-  store.set('HABITS', habits);
+  editState = { type: 'habit', id: item.id, index: i, original: { text: item.text, done: item.done } };
   input.focus();
+  if (typeof input.select === 'function') input.select();
 }
 
 function toggleHabit(i) {
-  const habits = store.get('HABITS');
+  const habits = store.get('HABITS') || [];
   if (!habits[i]) return;
   habits[i].done = !habits[i].done;
   store.set('HABITS', habits);
+
+  const today = dayKey(new Date());
+  const log = habitLog();
+  log[today] = habits.length > 0 && habits.every(h => h.done);
+  saveHabitLog(log);
+  const streak = computeStreak(log, today);
+  try { localStorage.setItem('warmode_streak', String(streak)); } catch (e) {}
+  updateStreakBadge();
 }
 
 function deleteHabit(i) {
-  const habits = store.get('HABITS');
+  const habits = store.get('HABITS') || [];
   if (!habits[i]) return;
   habits.splice(i, 1);
   store.set('HABITS', habits);
@@ -1519,19 +2358,21 @@ function renderSnippets() {
   if (!list) return;
 
   const snippets = store.get('SNIPPETS') || [];
+  const vars = store.get('VARS') || {};
   list.innerHTML = '';
   const frag = document.createDocumentFragment();
 
   snippets.forEach((s, i) => {
     const li = document.createElement('li');
+    const renderedCode = expandVars(s.code, vars);
     li.innerHTML = `
-      <div class="snip-item" data-idx="${i}" title="Click to copy">
+      <button type="button" class="snip-item" data-idx="${i}" title="Click or press Enter to copy" aria-label="Copy snippet ${escapeHTML(s.title)}">
         <span class="snip-title">${escapeHTML(s.title)}</span>
-        <code class="snip-code">${escapeHTML(s.code)}</code>
-      </div>
+        <code class="snip-code">${escapeHTML(renderedCode)}</code>
+      </button>
       <div class="row-actions">
-        <button type="button" class="delete-btn del-row-btn" data-idx="${i}" data-act="edit" title="Edit snippet">✏️</button>
-        <button type="button" class="delete-btn del-row-btn" data-idx="${i}" data-act="del" title="Delete snippet">×</button>
+        <button type="button" class="delete-btn del-row-btn" data-idx="${i}" data-act="edit" title="Edit snippet" aria-label="Edit snippet ${escapeHTML(s.title)}">✏️</button>
+        <button type="button" class="delete-btn del-row-btn" data-idx="${i}" data-act="del" title="Delete snippet" aria-label="Delete snippet ${escapeHTML(s.title)}">×</button>
       </div>
     `;
     frag.appendChild(li);
@@ -1540,41 +2381,62 @@ function renderSnippets() {
 }
 
 function copySnippet(i) {
-  const snippets = store.get('SNIPPETS');
+  const snippets = store.get('SNIPPETS') || [];
   const item = snippets[i];
   if (!item) return;
-  copyText(item.code, `Copied: ${item.title}`);
+  const vars = store.get('VARS') || {};
+  copyText(expandVars(item.code, vars), `Copied: ${item.title}`);
 }
 
 function addSnippet(e) {
+  if (e.key === 'Escape') { cancelEdit(); e.preventDefault(); return; }
   if (e.key !== 'Enter') return;
   e.preventDefault();
   const raw = e.target.value.trim();
-  if (!raw) return;
+  if (!raw) { if (editState) cancelEdit(); return; }
   const parts = raw.split('::');
   const title = parts.length > 1 ? parts[0].trim() : 'Snippet';
   const code = parts.length > 1 ? parts.slice(1).join('::').trim() : raw;
   if (!code) return;
-  const snippets = store.get('SNIPPETS');
-  snippets.push({ title: title || 'Snippet', code });
+
+  if (editState && editState.type === 'snippet') {
+    const snippets = store.get('SNIPPETS') || [];
+    let idx = editState.id ? snippets.findIndex(s => s.id === editState.id) : -1;
+    if (idx < 0 && snippets[editState.index]) idx = editState.index;
+    if (idx >= 0) {
+      const id = snippets[idx].id || editState.id || nextId();
+      snippets[idx] = { ...snippets[idx], id, title: title || 'Snippet', code };
+      store.set('SNIPPETS', snippets);
+    }
+    editState = null;
+    e.target.value = '';
+    return;
+  }
+
+  const snippets = store.get('SNIPPETS') || [];
+  snippets.push({ id: nextId(), title: title || 'Snippet', code });
   store.set('SNIPPETS', snippets);
   e.target.value = '';
 }
 
 function editSnippet(i) {
-  const snippets = store.get('SNIPPETS');
+  const snippets = store.get('SNIPPETS') || [];
   const item = snippets[i];
   if (!item) return;
   const input = document.getElementById('snippet-input');
   if (!input) return;
+  if (!item.id) {
+    item.id = nextId();
+    store.set('SNIPPETS', snippets);
+  }
   input.value = `${item.title} :: ${item.code}`;
-  snippets.splice(i, 1);
-  store.set('SNIPPETS', snippets);
+  editState = { type: 'snippet', id: item.id, index: i, original: { title: item.title, code: item.code } };
   input.focus();
+  if (typeof input.select === 'function') input.select();
 }
 
 function deleteSnippet(i) {
-  const snippets = store.get('SNIPPETS');
+  const snippets = store.get('SNIPPETS') || [];
   if (!snippets[i]) return;
   snippets.splice(i, 1);
   store.set('SNIPPETS', snippets);
@@ -1633,15 +2495,20 @@ function initWidgetEvents() {
   widget.addEventListener('click', onClick);
   widget.addEventListener('change', onChange);
 }
+
+    exports["cancelEdit"] = cancelEdit;
     exports["initWidget"] = initWidget;
     exports["switchWidgetTab"] = switchWidgetTab;
     exports["parsePriority"] = parsePriority;
+    exports["sortTodos"] = sortTodos;
     exports["renderTodos"] = renderTodos;
     exports["addTodo"] = addTodo;
     exports["editTodo"] = editTodo;
     exports["toggleTodo"] = toggleTodo;
     exports["deleteTodo"] = deleteTodo;
     exports["clearDoneTodos"] = clearDoneTodos;
+    exports["computeStreak"] = computeStreak;
+    exports["nextStreak"] = nextStreak;
     exports["checkDailyHabitReset"] = checkDailyHabitReset;
     exports["updateStreakBadge"] = updateStreakBadge;
     exports["renderHabits"] = renderHabits;
@@ -1668,10 +2535,20 @@ function initWidgetEvents() {
     var showToast = core.showToast;
     var createElement = core.createElement;
     var normalizeUrl = core.normalizeUrl;
+    var theme = __req("theme");
+    var getFaviconUrl = theme.getFaviconUrl;
+    var getLinkOpenMode = theme.getLinkOpenMode;
+    var LINK_MODE_NEWTAB = theme.LINK_MODE_NEWTAB;
+    var modal = __req("modal");
+    var prepareModal = modal.prepareModal;
+    var restoreModal = modal.restoreModal;
+    var focusFirst = modal.focusFirst;
 
 /**
  * Dock Module - Dynamic dock with add/edit/delete/drag
  */
+
+
 
 
 
@@ -1689,11 +2566,13 @@ function renderDock() {
 
   list.querySelectorAll('.dynamic-dock').forEach(el => el.remove());
   const gmailLi = list.querySelector('.fixed-dock');
-  const dockData = store.get('DOCK') || [];
+  const dockData = Array.isArray(store.get('DOCK')) ? store.get('DOCK') : [];
+  const openInNewTab = getLinkOpenMode() === LINK_MODE_NEWTAB;
 
   const frag = document.createDocumentFragment();
 
   dockData.forEach((item, idx) => {
+    if (!item || typeof item !== 'object') return;
     const href = normalizeUrl(item.url);
     const li = createElement('li', {
       className: 'dynamic-dock',
@@ -1703,20 +2582,24 @@ function renderDock() {
 
     li.style.setProperty('--c', item.color || 'var(--color-primary)');
     const domain = safeHostname(href);
-    const iconUrl = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=64`;
+    const iconUrl = getFaviconUrl(domain);
     const tooltip = document.body.classList.contains('edit-mode') ? `Click to Edit: ${item.name}` : item.name;
+    const targetAttrs = openInNewTab && href !== '#' ? ' target="_blank" rel="noopener noreferrer"' : '';
 
     li.innerHTML = `
-      <a href="${escapeHTML(href)}" title="${escapeHTML(tooltip)}">
+      <a href="${escapeHTML(href)}"${targetAttrs} title="${escapeHTML(tooltip)}">
         <img src="${iconUrl}" class="dock-icon" alt="${escapeHTML(item.name)}" onerror="this.onerror=null;this.src='${FALLBACK_ICON}';">
       </a>
-      <button type="button" class="delete-btn del-dock-btn" title="Delete App">×</button>
+      <button type="button" class="delete-btn del-dock-btn" title="Delete App" aria-label="Remove ${escapeHTML(item.name)}">×</button>
     `;
 
     li.querySelector('a').addEventListener('click', (e) => {
       if (document.body.classList.contains('edit-mode')) {
         e.preventDefault();
         openDockModal(idx);
+      } else if (href === '#') {
+        e.preventDefault();
+        showToast('Unsafe URL blocked');
       }
     });
 
@@ -1788,6 +2671,8 @@ function deleteDockItem(idx) {
 }
 
 function openDockModal(editIdx = null) {
+  const modal = document.getElementById('dock-modal');
+  if (modal) prepareModal('dock-modal');
   const idxInput = document.getElementById('dock-edit-idx');
   const nameInput = document.getElementById('dock-site-name');
   const urlInput = document.getElementById('dock-site-url');
@@ -1808,12 +2693,19 @@ function openDockModal(editIdx = null) {
     colorInput.value = '';
     if (titleEl) titleEl.textContent = 'ADD DOCK APP';
   }
-  document.getElementById('dock-modal').classList.add('show');
+  if (modal) {
+    modal.classList.add('show');
+    focusFirst('dock-modal');
+  }
   nameInput.focus();
 }
 
 function closeDockModal() {
-  document.getElementById('dock-modal').classList.remove('show');
+  const modal = document.getElementById('dock-modal');
+  if (modal) {
+    modal.classList.remove('show');
+    restoreModal('dock-modal');
+  }
 }
 
 function saveDockSite() {
@@ -1867,10 +2759,20 @@ function saveDockSite() {
     var showToast = core.showToast;
     var createElement = core.createElement;
     var normalizeUrl = core.normalizeUrl;
+    var theme = __req("theme");
+    var getFaviconUrl = theme.getFaviconUrl;
+    var getLinkOpenMode = theme.getLinkOpenMode;
+    var LINK_MODE_NEWTAB = theme.LINK_MODE_NEWTAB;
+    var modal = __req("modal");
+    var prepareModal = modal.prepareModal;
+    var restoreModal = modal.restoreModal;
+    var focusFirst = modal.focusFirst;
 
 /**
  * Bookmarks Module - 4 sections with add/edit/delete/drag
  */
+
+
 
 
 
@@ -1887,10 +2789,13 @@ function renderBookmarks() {
   if (!container) return;
   container.innerHTML = '';
 
-  const bookmarksData = store.get('BOOKMARKS');
+  const bookmarksData = Array.isArray(store.get('BOOKMARKS')) ? store.get('BOOKMARKS') : [];
   const isEditMode = document.body.classList.contains('edit-mode');
+  const openInNewTab = getLinkOpenMode() === LINK_MODE_NEWTAB;
 
   bookmarksData.forEach((section, cIdx) => {
+    if (!section || typeof section !== 'object') return;
+    const links = Array.isArray(section.links) ? section.links : [];
     const ul = createElement('ul', { dataset: { cidx: cIdx } });
 
     if (isEditMode) {
@@ -1903,12 +2808,13 @@ function renderBookmarks() {
       <li class="col-title">
         <span ${isEditMode ? 'contenteditable="true" title="Click to rename category"' : ''} 
               onblur="window.updateColTitle?.(${cIdx}, this.innerText)" 
-              spellcheck="false">${escapeHTML(section.title)}</span>
-        <button type="button" class="edit-toggle add-btn" onclick="window.openSiteModal?.(${cIdx})" title="Add new link">+</button>
+              spellcheck="false">${escapeHTML(section.title || '// SECTION')}</span>
+        <button type="button" class="edit-toggle add-btn" onclick="window.openSiteModal?.(${cIdx})" title="Add new link" aria-label="Add new link">+</button>
       </li>
     `;
 
-    section.links.forEach((link, lIdx) => {
+    links.forEach((link, lIdx) => {
+      if (!link || typeof link !== 'object') return;
       const li = createElement('li', {
         className: 'bm-item',
         dataset: { cidx: String(cIdx), lidx: String(lIdx) },
@@ -1917,20 +2823,24 @@ function renderBookmarks() {
 
       const href = normalizeUrl(link.url);
       const domain = safeHostname(href);
-      const iconUrl = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=64`;
+      const iconUrl = getFaviconUrl(domain);
+      const targetAttrs = openInNewTab && href !== '#' ? ' target="_blank" rel="noopener noreferrer"' : '';
 
       li.innerHTML = `
-        <a href="${escapeHTML(href)}" title="${isEditMode ? 'Click to Edit Link' : escapeHTML(link.url)}">
+        <a href="${escapeHTML(href)}"${targetAttrs} title="${isEditMode ? 'Click to Edit Link' : escapeHTML(link.url)}">
           <img src="${iconUrl}" class="favicon" alt="" onerror="this.onerror=null;this.src='${FALLBACK_ICON}';">
           ${escapeHTML(link.name)}
         </a>
-        <button type="button" class="delete-btn del-btn" title="Remove link">×</button>
+        <button type="button" class="delete-btn del-btn" title="Remove link" aria-label="Remove ${escapeHTML(link.name)}">×</button>
       `;
 
       li.querySelector('a').addEventListener('click', (e) => {
         if (isEditMode) {
           e.preventDefault();
           openSiteModal(cIdx, lIdx);
+        } else if (href === '#') {
+          e.preventDefault();
+          showToast('Unsafe URL blocked');
         }
       });
 
@@ -2030,6 +2940,8 @@ function deleteSite(colIndex, linkIndex) {
 }
 
 function openSiteModal(colIndex, linkIndex = null) {
+  const modal = document.getElementById('site-modal');
+  if (modal) prepareModal('site-modal');
   document.getElementById('modal-section-idx').value = colIndex;
   const linkIdxInput = document.getElementById('modal-link-idx');
   const nameInput = document.getElementById('modal-site-name');
@@ -2042,19 +2954,26 @@ function openSiteModal(colIndex, linkIndex = null) {
     linkIdxInput.value = String(linkIndex);
     nameInput.value = item.name;
     urlInput.value = item.url;
-    if (titleEl) titleEl.textContent = 'EDIT TARGET_NODE';
+    if (titleEl) titleEl.textContent = 'EDIT BOOKMARK';
   } else {
     linkIdxInput.value = '';
     nameInput.value = '';
     urlInput.value = '';
-    if (titleEl) titleEl.textContent = 'ADD NEW TARGET_NODE';
+    if (titleEl) titleEl.textContent = 'ADD BOOKMARK';
   }
-  document.getElementById('site-modal').classList.add('show');
+  if (modal) {
+    modal.classList.add('show');
+    focusFirst('site-modal');
+  }
   nameInput.focus();
 }
 
 function closeSiteModal() {
-  document.getElementById('site-modal').classList.remove('show');
+  const modal = document.getElementById('site-modal');
+  if (modal) {
+    modal.classList.remove('show');
+    restoreModal('site-modal');
+  }
 }
 
 function saveNewSite() {
@@ -2110,6 +3029,10 @@ function saveNewSite() {
     var showToast = core.showToast;
     var createElement = core.createElement;
     var normalizeUrl = core.normalizeUrl;
+    var modal = __req("modal");
+    var prepareModal = modal.prepareModal;
+    var restoreModal = modal.restoreModal;
+    var focusFirst = modal.focusFirst;
     var overlay = __req("overlay");
     var closeCheatOverlay = overlay.closeCheatOverlay;
     var closeOmniSuggestions = overlay.closeOmniSuggestions;
@@ -2117,6 +3040,7 @@ function saveNewSite() {
 /**
  * Gmail Module - Dynamic email accounts
  */
+
 
 
 
@@ -2200,6 +3124,8 @@ function renderGmails() {
 }
 
 function openGmailModal(editIdx = null) {
+  const modal = document.getElementById('gmail-modal');
+  if (modal) prepareModal('gmail-modal');
   const idxInput = document.getElementById('gmail-edit-idx');
   const nameInput = document.getElementById('gmail-name-input');
   const emailInput = document.getElementById('gmail-email-input');
@@ -2224,13 +3150,19 @@ function openGmailModal(editIdx = null) {
     urlInput.value = '';
     if (titleEl) titleEl.textContent = 'ADD EMAIL ACCOUNT';
   }
-  document.getElementById('gmail-modal').classList.add('show');
+  if (modal) {
+    modal.classList.add('show');
+    focusFirst('gmail-modal');
+  }
   nameInput.focus();
 }
 
 function closeGmailModal() {
   const modal = document.getElementById('gmail-modal');
-  if (modal) modal.classList.remove('show');
+  if (modal) {
+    modal.classList.remove('show');
+    restoreModal('gmail-modal');
+  }
 }
 
 function saveGmailAccount() {
@@ -2334,10 +3266,14 @@ function toggleGmailMenu(e) {
     var getActiveCheatKey = overlay.getActiveCheatKey;
     var search = __req("search");
     var handleSearch = search.handleSearch;
+    var modal = __req("modal");
+    var prepareModal = modal.prepareModal;
+    var restoreModal = modal.restoreModal;
 
 /**
  * Tools Module - Cheat sheets and quick tools
  */
+
 
 
 
@@ -2370,7 +3306,7 @@ function renderQuickTools() {
         className: 'q-empty',
         textContent: isEditMode
           ? 'No tools yet — add one with "+ Tool / Cheat".'
-          : 'No instant tools configured. Press ⌥E to add some.',
+          : 'No instant tools configured. Press ⌥G to add some.',
       })
     );
   }
@@ -2527,11 +3463,16 @@ function openToolModal(editIdx = null, forceCheatKey = null) {
   }
 
   modal.classList.add('show');
+  prepareModal('tool-modal');
   lblInput.focus();
 }
 
 function closeToolModal() {
-  document.getElementById('tool-modal').classList.remove('show');
+  const modal = document.getElementById('tool-modal');
+  if (modal) {
+    modal.classList.remove('show');
+    restoreModal('tool-modal');
+  }
 }
 
 function saveCustomTool() {
@@ -2636,31 +3577,415 @@ function editCurrentCheatSheet() {
     var core = __req("core");
     var showToast = core.showToast;
     var dayKey = core.dayKey;
+    var storage = __req("storage");
+    var store = storage.store;
+    var readWithLegacy = storage.readWithLegacy;
     var scratchpad = __req("scratchpad");
     var renderPomoChart = scratchpad.renderPomoChart;
 
 /**
- * Timer Module - Clock, Pomodoro, Day Progress
+ * Timer Module - Pomodoro, Day Progress & Focus Minutes Ledger
+ *
+ * Timing strategy: the Pomodoro is driven by WALL-CLOCK time, not by
+ * decrementing a counter once per second. Browsers throttle background-tab
+ * timers (sometimes to ~1/minute), which would make a decrement-based timer
+ * run long. By recording the start instant and computing the remaining time
+ * from Date.now() on every tick, the countdown stays accurate regardless of
+ * throttling.
+ *
+ * Persistence: the full session state (startMs, duration, plannedDurationMs,
+ * label, status, remainingMs) is written to localStorage on every change. On
+ * init the session is restored and, if it was running, the correct remaining
+ * time is recomputed from timestamps.
+ *
+ * Multi-tab: state changes are broadcast on a BroadcastChannel and the
+ * window `storage` event is observed, so the same timer never runs twice
+ * across tabs and all tabs stay in sync.
+ *
+ * Focus ledger: separates full Pomodoro session count (>= 15 min) from actual
+ * focus minutes so short sessions still record minutes without inflating the
+ * Pomodoro session counter.
  */
 
 
 
 
-let isPomodoroActive = false;
+
+const POMO_CHANNEL = 'warmode-pomo';
+const STATUS_IDLE = 'idle';
+const STATUS_RUNNING = 'running';
+const STATUS_PAUSED = 'paused';
+const STATUS_COMPLETED = 'completed';
+
+/** Minimum duration (in minutes) required to count as a full Pomodoro session. */
+const MIN_POMO_SESSION_MINUTES = 15;
+
 let pomodoroTimer = null;
-let pomodoroSeconds = 25 * 60;
 let clockLoopStarted = false;
+let broadcastChannel = null;
+let silencingBroadcast = false;
+let storageListenerBound = false;
+
+let state = {
+  startMs: 0,
+  duration: 0,
+  plannedDurationMs: 0,
+  label: 'POMODORO',
+  status: STATUS_IDLE,
+  remainingMs: 0,
+};
+
+function defaultState() {
+  return {
+    startMs: 0,
+    duration: 0,
+    plannedDurationMs: 0,
+    label: 'POMODORO',
+    status: STATUS_IDLE,
+    remainingMs: 0,
+  };
+}
+
+function sanitizeTimerState(raw) {
+  if (!raw || typeof raw !== 'object') return defaultState();
+  const status = [STATUS_IDLE, STATUS_RUNNING, STATUS_PAUSED, STATUS_COMPLETED].includes(raw.status)
+    ? raw.status
+    : STATUS_IDLE;
+  const label = typeof raw.label === 'string' && raw.label ? raw.label : 'POMODORO';
+  const startMs = Number.isFinite(raw.startMs) && raw.startMs >= 0 ? raw.startMs : 0;
+  const duration = Number.isFinite(raw.duration) && raw.duration > 0 ? raw.duration : 0;
+  const plannedDurationMs = Number.isFinite(raw.plannedDurationMs) && raw.plannedDurationMs > 0
+    ? raw.plannedDurationMs
+    : duration;
+  const remainingMs = Number.isFinite(raw.remainingMs) && raw.remainingMs >= 0 ? raw.remainingMs : 0;
+
+  // Guard against corrupt running/paused states missing timing data.
+  if (status === STATUS_RUNNING && (startMs <= 0 || duration <= 0)) {
+    return defaultState();
+  }
+  if (status === STATUS_PAUSED && remainingMs <= 0) {
+    return defaultState();
+  }
+
+  return { startMs, duration, plannedDurationMs, label, status, remainingMs };
+}
+
+function loadState() {
+  try {
+    const raw = store.get('POMO_STATE');
+    state = sanitizeTimerState(raw);
+  } catch (e) {
+    console.error('Warmode: failed to load timer state', e);
+    state = defaultState();
+  }
+  return state;
+}
+
+function saveState() {
+  try {
+    store.set('POMO_STATE', state);
+  } catch (e) {
+    console.error('Warmode: failed to save timer state', e);
+  }
+  broadcastState();
+}
+
+function getChannel() {
+  if (!broadcastChannel && typeof BroadcastChannel !== 'undefined') {
+    try {
+      broadcastChannel = new BroadcastChannel(POMO_CHANNEL);
+      broadcastChannel.onmessage = (ev) => {
+        if (silencingBroadcast) return;
+        const msg = ev && ev.data;
+        if (!msg || !msg.state) return;
+        const incoming = sanitizeTimerState(msg.state);
+        const same =
+          incoming.status === state.status &&
+          incoming.label === state.label &&
+          incoming.duration === state.duration &&
+          Math.abs((incoming.startMs || 0) - (state.startMs || 0)) < 1000 &&
+          Math.abs(incoming.remainingMs - state.remainingMs) < 1000;
+        if (!same) {
+          state = incoming;
+          stopInterval();
+          renderFromState();
+          if (incoming.status === STATUS_RUNNING) startInterval();
+        }
+      };
+    } catch (e) {
+      broadcastChannel = null;
+    }
+  }
+  return broadcastChannel;
+}
+
+function broadcastState() {
+  const ch = getChannel();
+  if (!ch) return;
+  silencingBroadcast = true;
+  try { ch.postMessage({ type: 'pomo-state', state }); } catch (e) { /* best effort */ }
+  setTimeout(() => { silencingBroadcast = false; }, 50);
+}
+
+/** Remaining whole seconds derived from the stored wall-clock state. */
+function remainingSeconds(nowMs = Date.now()) {
+  if (state.status !== STATUS_RUNNING) return Math.max(0, Math.round(state.remainingMs / 1000));
+  const elapsed = Math.max(0, nowMs - state.startMs);
+  return Math.max(0, Math.round((state.duration - elapsed) / 1000));
+}
+
+function formatClock(totalSeconds) {
+  const mins = Math.floor(totalSeconds / 60).toString().padStart(2, '0');
+  const secs = (totalSeconds % 60).toString().padStart(2, '0');
+  return `⏱ ${mins}:${secs}`;
+}
+
+function stopInterval() {
+  if (pomodoroTimer) {
+    clearInterval(pomodoroTimer);
+    pomodoroTimer = null;
+  }
+}
+
+function startInterval() {
+  stopInterval();
+  pomodoroTimer = setInterval(() => {
+    const remaining = remainingSeconds();
+    if (remaining <= 0) {
+      finishPomodoro();
+      return;
+    }
+    renderClock(remaining);
+  }, 1000);
+}
+
+function renderClock(seconds) {
+  const clockElem = document.getElementById('clock-display');
+  const text = formatClock(seconds);
+  if (clockElem) clockElem.innerText = text;
+  document.title = text + ' · WarMode';
+}
+
+function renderSysStatus() {
+  const sysStatus = document.getElementById('sys-status');
+  if (!sysStatus) return;
+  if (state.status === STATUS_IDLE || state.status === STATUS_COMPLETED) {
+    const n = getPomoCount();
+    if (n > 0) {
+      sysStatus.innerText = `🍅 ${n} today`;
+      sysStatus.hidden = false;
+      sysStatus.style.color = 'var(--color-success)';
+    } else {
+      sysStatus.innerText = '';
+      sysStatus.hidden = true;
+    }
+    return;
+  }
+  const mins = Math.max(1, Math.round((state.plannedDurationMs || state.duration) / 60000));
+  const suffix = state.status === STATUS_PAUSED ? ' · PAUSED' : '';
+  sysStatus.innerText = `[${state.label}: ${mins}m${suffix}]`;
+  sysStatus.hidden = false;
+  sysStatus.style.color = state.label === 'BREAK' ? 'var(--color-primary)' : 'var(--color-warning)';
+}
+
+function renderFromState() {
+  renderSysStatus();
+  if (state.status === STATUS_RUNNING) {
+    renderClock(remainingSeconds());
+  } else if (state.status === STATUS_PAUSED) {
+    renderClock(Math.round(state.remainingMs / 1000));
+  } else {
+    dateTime();
+    const clockElem = document.getElementById('clock-display');
+    if (clockElem) clockElem.innerText = new Date().toLocaleTimeString();
+    document.title = 'WarMode';
+  }
+  renderPomoChart();
+}
 
 function initTimer() {
-  dateTime();
   updateDay();
   setInterval(updateDay, 60000);
-  resetStatus();
+  loadState();
+  getChannel();
+
+  if (!storageListenerBound) {
+    storageListenerBound = true;
+    window.addEventListener('storage', (ev) => {
+      if (!ev || ev.key !== 'warmode_pomo_state') return;
+      try {
+        const incoming = sanitizeTimerState(JSON.parse(ev.newValue || 'null'));
+        if (incoming) {
+          state = incoming;
+          stopInterval();
+          renderFromState();
+          if (incoming.status === STATUS_RUNNING) startInterval();
+        }
+      } catch (e) { /* ignore malformed cross-tab state */ }
+    });
+  }
+
+  stopInterval();
+  if (state.status === STATUS_RUNNING) {
+    if (remainingSeconds() <= 0) {
+      finishPomodoro();
+      return;
+    }
+    renderFromState();
+    startInterval();
+  } else {
+    renderFromState();
+  }
+}
+
+/** One-second live clock when no Pomodoro is active. */
+function dateTime() {
+  const clockElem = document.getElementById('clock-display');
+  if (clockElem && (state.status === STATUS_IDLE || state.status === STATUS_COMPLETED)) {
+    clockElem.innerText = new Date().toLocaleTimeString();
+  }
+  if (!clockLoopStarted) {
+    clockLoopStarted = true;
+    setInterval(() => {
+      if (state.status === STATUS_IDLE || state.status === STATUS_COMPLETED) {
+        const el = document.getElementById('clock-display');
+        if (el) el.innerText = new Date().toLocaleTimeString();
+      }
+    }, 1000);
+  }
+}
+
+function updateDay() {
+  const n = new Date();
+  const p = Math.round((n - new Date(n.getFullYear(), n.getMonth(), n.getDate())) / 864e5 * 100);
+  const bar = document.getElementById('dp-bar'), txt = document.getElementById('dp-txt');
+  if (bar) bar.style.width = p + '%';
+  if (txt) txt.textContent = 'Day ' + p + '%';
+}
+
+function getPomoCount(dateObj = new Date()) {
+  return +readWithLegacy('warmode_pomo_' + dayKey(dateObj)) || 0;
+}
+
+function bumpPomo() {
+  const key = 'warmode_pomo_' + dayKey(new Date());
+  const n = getPomoCount() + 1;
+  try { localStorage.setItem(key, String(n)); } catch (e) { /* best effort */ }
+}
+
+/**
+ * Pure helper to append a completed focus session into the focus ledger.
+ * Separates full Pomodoro session count (>= MIN_POMO_SESSION_MINUTES) from
+ * actual focus minutes.
+ */
+function appendFocusLedger(ledger, { durationMs, label = 'POMODORO', completedAt = Date.now(), date = dayKey(new Date(completedAt)) }) {
+  const base = (ledger && typeof ledger === 'object') ? ledger : {};
+  const sessions = Array.isArray(base.sessions) ? base.sessions.slice() : [];
+  const overall = (base.totals && base.totals.overall)
+    ? { sessions: Number(base.totals.overall.sessions) || 0, minutes: Number(base.totals.overall.minutes) || 0 }
+    : { sessions: 0, minutes: 0 };
+  const dailyMap = (base.totals && base.totals.daily && typeof base.totals.daily === 'object')
+    ? { ...base.totals.daily }
+    : {};
+
+  const safeDurationMs = Number.isFinite(durationMs) && durationMs > 0 ? durationMs : 0;
+  const minutes = Math.round((safeDurationMs / 60000) * 10) / 10;
+  const countsAsFullSession = minutes >= MIN_POMO_SESSION_MINUTES;
+
+  const entry = {
+    id: (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function')
+      ? crypto.randomUUID()
+      : String(completedAt),
+    label,
+    durationMs: safeDurationMs,
+    minutes,
+    countedAsPomodoro: countsAsFullSession,
+    completedAt,
+    date,
+  };
+
+  sessions.push(entry);
+  overall.minutes = Math.round((overall.minutes + minutes) * 10) / 10;
+  if (countsAsFullSession) overall.sessions += 1;
+
+  const prevDay = dailyMap[date] || { sessions: 0, minutes: 0 };
+  dailyMap[date] = {
+    sessions: (Number(prevDay.sessions) || 0) + (countsAsFullSession ? 1 : 0),
+    minutes: Math.round(((Number(prevDay.minutes) || 0) + minutes) * 10) / 10,
+  };
+
+  return {
+    sessions,
+    totals: { overall, daily: dailyMap },
+  };
+}
+
+function recordFocusSession() {
+  if (state.label !== 'POMODORO') return { countedAsPomodoro: false, minutes: 0 };
+  const now = Date.now();
+  const date = dayKey(new Date(now));
+  const durationMs = state.plannedDurationMs || state.duration || 25 * 60 * 1000;
+  const minutes = Math.round((durationMs / 60000) * 10) / 10;
+  const countedAsPomodoro = minutes >= MIN_POMO_SESSION_MINUTES;
+
+  try {
+    const ledger = store.get('FOCUS_LEDGER');
+    const updated = appendFocusLedger(ledger, {
+      durationMs,
+      label: state.label,
+      completedAt: now,
+      date,
+    });
+    store.set('FOCUS_LEDGER', updated);
+  } catch (e) {
+    console.error('Warmode: failed to record focus session', e);
+  }
+
+  if (countedAsPomodoro) bumpPomo();
+  return { countedAsPomodoro, minutes };
+}
+
+/** Request notification permission at most once, when a user starts a session. */
+let notificationPermissionAsked = false;
+
+function ensureNotificationPermission() {
+  if (notificationPermissionAsked) return;
+  if (typeof Notification === 'undefined') return;
+  notificationPermissionAsked = true;
+  if (Notification.permission === 'default') {
+    try {
+      const p = Notification.requestPermission();
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    } catch (e) { /* denied/unavailable */ }
+  }
+}
+
+function showCompletionNotification() {
+  if (typeof Notification === 'undefined') return;
+  if (Notification.permission === 'default') {
+    ensureNotificationPermission();
+  }
+  if (Notification.permission !== 'granted') return;
+  try {
+    new Notification(
+      state.label === 'BREAK' ? '☕ Break complete' : '🍅 Focus session complete',
+      {
+        body: state.label === 'BREAK'
+          ? 'Your break is over. Ready for WarMode.'
+          : 'Your focus session finished. Take a well-earned break.',
+        icon: 'favicons-warmode/favicon-32x32.png',
+        tag: 'warmode-pomodoro-complete',
+        renotify: false,
+      }
+    );
+  } catch (e) { /* notifications blocked */ }
 }
 
 function playCompletionChime() {
   try {
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const Ctor = window.AudioContext || window.webkitAudioContext;
+    if (!Ctor) return;
+    const ctx = new Ctor();
     [528, 660, 792].forEach((freq, idx) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
@@ -2677,114 +4002,135 @@ function playCompletionChime() {
   } catch (e) {}
 }
 
-function dateTime() {
-  const clockElem = document.getElementById('clock-display');
-  if (clockElem && !isPomodoroActive) {
-    clockElem.innerText = new Date().toLocaleTimeString();
+function finishPomodoro() {
+  stopInterval();
+  const completedLabel = state.label;
+  state.status = STATUS_COMPLETED;
+  state.remainingMs = 0;
+  saveState();
+  if (completedLabel !== 'BREAK') {
+    recordFocusSession();
   }
-  if (!clockLoopStarted) {
-    clockLoopStarted = true;
-    setInterval(dateTime, 1000);
-  }
-}
-
-function resetStatus() {
-  const sysStatus = document.getElementById('sys-status');
-  if (sysStatus) {
-    const n = getPomoCount();
-    // Only surface the chip when there is something meaningful to say; an
-    // idle "SYSTEM: ACTIVE" banner is pure noise.
-    if (n > 0) {
-      sysStatus.innerText = `🍅 ${n} today`;
-      sysStatus.hidden = false;
-    } else {
-      sysStatus.innerText = '';
-      sysStatus.hidden = true;
-    }
-    sysStatus.style.color = 'var(--color-success)';
-  }
+  playCompletionChime();
+  showCompletionNotification();
+  renderSysStatus();
   document.title = 'WarMode';
+  showToast(completedLabel === 'BREAK'
+    ? '☕ Break complete! Ready for WarMode.'
+    : '🍅 Focus session complete! Take a 5m break.');
   renderPomoChart();
 }
 
-function getPomoCount(dateObj = new Date()) {
-  return +localStorage.getItem('traichu_pomo_' + dayKey(dateObj)) || 0;
-}
-
-function bumpPomo() {
-  localStorage.setItem('traichu_pomo_' + dayKey(new Date()), getPomoCount() + 1);
-}
-
-function startCustomPomodoro(minutes = 25, label = "POMODORO") {
-  clearInterval(pomodoroTimer);
-  isPomodoroActive = true;
-  pomodoroSeconds = Math.max(1, Math.round(minutes * 60));
-
-  const sysStatus = document.getElementById('sys-status');
-  const clockElem = document.getElementById('clock-display');
-  if (sysStatus) {
-    sysStatus.innerText = `[${label}: ${minutes}m]`;
-    sysStatus.hidden = false;
-    sysStatus.style.color = label === "BREAK" ? "var(--color-primary)" : "var(--color-warning)";
-  }
-
-  const tick = () => {
-    const mins = Math.floor(pomodoroSeconds / 60).toString().padStart(2, '0');
-    const secs = (pomodoroSeconds % 60).toString().padStart(2, '0');
-    if (clockElem) clockElem.innerText = `⏱ ${mins}:${secs}`;
-    document.title = `⏱ ${mins}:${secs} · WarMode`;
+/**
+ * Start (or restart) a Pomodoro session. Idempotent: calling while already
+ * running resets to the new duration without spawning a second interval.
+ */
+function startCustomPomodoro(minutes = 25, label = 'POMODORO') {
+  stopInterval();
+  const durationMs = Math.max(1000, Math.round(minutes * 60 * 1000));
+  state = {
+    startMs: Date.now(),
+    duration: durationMs,
+    plannedDurationMs: durationMs,
+    label,
+    status: STATUS_RUNNING,
+    remainingMs: durationMs,
   };
+  ensureNotificationPermission();
+  saveState();
+  renderSysStatus();
+  renderClock(remainingSeconds());
+  startInterval();
+  showToast(`🍅 ${minutes}m ${label === 'BREAK' ? 'Break' : 'Focus'} session started`);
+}
 
-  tick();
-  pomodoroTimer = setInterval(() => {
-    pomodoroSeconds--;
-    if (pomodoroSeconds <= 0) {
-      pomodoroSeconds = 0;
-      clearInterval(pomodoroTimer);
-      pomodoroTimer = null;
-      isPomodoroActive = false;
-      if (label !== "BREAK") bumpPomo();
-      playCompletionChime();
-      resetStatus();
-      dateTime();
-      showToast(label === "BREAK" ? "Break complete! Ready for WarMode." : "🍅 Focus session complete! Take a 5m break.");
-      return;
-    }
-    tick();
-  }, 1000);
+/** Pause a running session, snapshotting remaining time. */
+function pausePomodoro() {
+  if (state.status !== STATUS_RUNNING) return;
+  const remaining = remainingSeconds() * 1000;
+  state.status = STATUS_PAUSED;
+  state.remainingMs = remaining;
+  state.startMs = 0;
+  stopInterval();
+  saveState();
+  renderSysStatus();
+  renderClock(Math.round(state.remainingMs / 1000));
+  showToast('Timer paused');
+}
+
+/** Resume a paused session from its exact remaining time. */
+function resumePomodoro() {
+  if (state.status !== STATUS_PAUSED) return;
+  const rem = Math.max(1000, state.remainingMs);
+  state.status = STATUS_RUNNING;
+  state.duration = rem;
+  state.startMs = Date.now();
+  saveState();
+  renderSysStatus();
+  renderClock(remainingSeconds());
+  startInterval();
+  showToast('Timer resumed');
+}
+
+/** Reset to idle, discarding any in-progress session. */
+function resetPomodoro() {
+  stopInterval();
+  state = defaultState();
+  saveState();
+  renderSysStatus();
+  dateTime();
+  document.title = 'WarMode';
+  renderPomoChart();
+  showToast('Timer reset');
 }
 
 function togglePomodoro() {
-  if (!isPomodoroActive) {
-    startCustomPomodoro(25, "POMODORO");
-    showToast("🍅 25m Focus Session Started");
-  } else {
-    clearInterval(pomodoroTimer);
-    pomodoroTimer = null;
-    isPomodoroActive = false;
-    resetStatus();
-    dateTime();
-    showToast("Timer Stopped");
+  if (state.status === STATUS_RUNNING) {
+    pausePomodoro();
+    return;
   }
+  if (state.status === STATUS_PAUSED) {
+    resumePomodoro();
+    return;
+  }
+  startCustomPomodoro(25, 'POMODORO');
 }
 
-function updateDay() {
-  const n = new Date();
-  const p = Math.round((n - new Date(n.getFullYear(), n.getMonth(), n.getDate())) / 864e5 * 100);
-  const bar = document.getElementById('dp-bar'), txt = document.getElementById('dp-txt');
-  if (bar) bar.style.width = p + '%';
-  if (txt) txt.textContent = 'Day ' + p + '%';
+function resetStatus() {
+  renderSysStatus();
+  if (state.status === STATUS_IDLE || state.status === STATUS_COMPLETED) {
+    document.title = 'WarMode';
+  }
+  renderPomoChart();
 }
-
 
 function getPomodoroState() {
-  return { isPomodoroActive, pomodoroTimer, pomodoroSeconds };
+  return {
+    isPomodoroActive: state.status === STATUS_RUNNING,
+    pomodoroSeconds: remainingSeconds(),
+    label: state.label,
+    status: state.status,
+    remainingMs: state.status === STATUS_RUNNING ? remainingSeconds() * 1000 : state.remainingMs,
+    plannedDurationMs: state.plannedDurationMs,
+  };
 }
+
+
+    exports["MIN_POMO_SESSION_MINUTES"] = MIN_POMO_SESSION_MINUTES;
+    exports["sanitizeTimerState"] = sanitizeTimerState;
     exports["initTimer"] = initTimer;
-    exports["resetStatus"] = resetStatus;
+    exports["appendFocusLedger"] = appendFocusLedger;
     exports["startCustomPomodoro"] = startCustomPomodoro;
+    exports["pausePomodoro"] = pausePomodoro;
+    exports["resumePomodoro"] = resumePomodoro;
+    exports["resetPomodoro"] = resetPomodoro;
     exports["togglePomodoro"] = togglePomodoro;
+    exports["resetStatus"] = resetStatus;
     exports["getPomodoroState"] = getPomodoroState;
+    exports["STATUS_IDLE"] = STATUS_IDLE;
+    exports["STATUS_RUNNING"] = STATUS_RUNNING;
+    exports["STATUS_PAUSED"] = STATUS_PAUSED;
+    exports["STATUS_COMPLETED"] = STATUS_COMPLETED;
   });
 
   __def("search", function (module, exports, __req) {
@@ -2796,6 +4142,10 @@ function getPomodoroState() {
     var escapeHTML = core.escapeHTML;
     var showToast = core.showToast;
     var copyText = core.copyText;
+    var isSafeUrl = core.isSafeUrl;
+    var expandVars = core.expandVars;
+    var theme = __req("theme");
+    var openLink = theme.openLink;
     var overlay = __req("overlay");
     var showOverlay = overlay.showOverlay;
     var closeCheatOverlay = overlay.closeCheatOverlay;
@@ -2811,6 +4161,7 @@ function getPomodoroState() {
 /**
  * Search Module - Omnibox, command handling
  */
+
 
 
 
@@ -2869,7 +4220,48 @@ function getAllSearchableItems() {
   Object.keys(cheatSheets).forEach(k => {
     items.push({ type: 'CHEAT', name: `cheat ${k}`, cmd: `cheat ${k}` });
   });
+  COMMANDS.forEach(c => {
+    const usage = c.args.length ? `${c.name} ${c.args.join(' ')}` : c.name;
+    items.push({ type: 'CMD', name: usage, desc: c.help, cmd: c.args.length ? `${c.name} ` : c.name, fillOnly: c.args.length > 0 });
+  });
   return items;
+}
+
+const COMMANDS = [
+  { name: 'help', aliases: ['?'], args: [], help: 'Open shortcuts & command reference' },
+  { name: 'reset', args: [], help: 'Restore default sites, emails, dock & tools' },
+  { name: 'set', args: ['<var>', '<value>'], help: 'Set a dynamic variable ({{var}})' },
+  { name: 'unset', args: ['<var>'], help: 'Delete a dynamic variable' },
+  { name: 'vars', args: [], help: 'List all active dynamic variables' },
+  { name: 'add', args: ['<task>', '[!h|!m|!l]'], help: 'Add a todo task' },
+  { name: 'focus', args: ['<mission>'], help: 'Set primary focus goal' },
+  { name: 'pomo', args: ['[minutes]'], help: 'Start a Pomodoro timer' },
+  { name: 'break', args: ['[minutes]'], help: 'Start a break timer' },
+  { name: 'cheat', args: ['<name>'], help: 'Open a built-in or custom cheat-sheet' },
+  { name: 'b64', args: ['<text>'], help: 'Base64 encode/decode' },
+  { name: 'url', args: ['<text>'], help: 'URL encode/decode' },
+  { name: 'hash', args: ['<text>'], help: 'Compute SHA-256 & SHA-1 hashes' },
+  { name: 'jwt', args: ['<token>'], help: 'Decode JWT header & payload' },
+  { name: 'uuid', args: [], help: 'Generate & copy UUID v4' },
+  { name: 'pass', args: ['[len]'], help: 'Generate & copy secure password' },
+  { name: 'epoch', args: ['[ts]'], help: 'Current Unix epoch or convert timestamp' },
+  { name: 'hex', args: ['<val>'], help: 'Base converter or ASCII to hex' },
+  { name: 'cidr', args: ['<ip/mask>'], help: 'Subnet / CIDR calculator' },
+  { name: 'port', args: ['<port>'], help: 'Look up common TCP/UDP port' },
+  { name: 'ip', args: [], help: 'Fetch public IP via api.ipify.org' },
+];
+
+function parseSearchInput(rawInput) {
+  const raw = String(rawInput ?? '');
+  const leadingTrimmed = raw.replace(/^\s+/, '');
+  const firstSpace = leadingTrimmed.search(/\s/);
+  if (firstSpace === -1) {
+    return { raw, trimmed: leadingTrimmed.trim(), prefix: leadingTrimmed.toLowerCase(), query: '', rawArgs: '' };
+  }
+  const prefix = leadingTrimmed.slice(0, firstSpace).toLowerCase();
+  const afterPrefix = leadingTrimmed.slice(firstSpace).replace(/^\s+/, '');
+  const query = afterPrefix.trim().split(/\s+/).filter(Boolean).join(' ');
+  return { raw, trimmed: leadingTrimmed.trim(), prefix, query, rawArgs: afterPrefix };
 }
 
 function renderOmniSuggestions(inputVal) {
@@ -2907,7 +4299,7 @@ function renderOmniSuggestions(inputVal) {
     `;
     div.addEventListener('mousedown', (e) => {
       e.preventDefault();
-      executeOmniItem(idx);
+      executeOmniItem(idx, e);
     });
     box.appendChild(div);
   });
@@ -2956,16 +4348,23 @@ function handleOmniKeydown(e) {
   }
 }
 
-function executeOmniItem(idx) {
+function executeOmniItem(idx, event) {
   const item = currentOmniItems[idx];
   if (!item) return;
   closeOmniSuggestions();
   if (item.url) {
-    window.location.href = item.url;
+    if (!isSafeUrl(item.url)) {
+      showToast('Unsafe URL blocked');
+      return;
+    }
+    openLink(item.url, event);
   } else if (item.cmd) {
     const q = document.getElementById('q');
-    if (q) q.value = item.cmd;
-    handleSearch(new Event('submit'));
+    if (q) {
+      q.value = item.cmd;
+      q.focus();
+    }
+    if (!item.fillOnly) handleSearch(new Event('submit'));
   }
 }
 
@@ -2974,12 +4373,14 @@ function handleSearch(e) {
   const inputElem = document.getElementById('q');
   if (!inputElem) return;
 
-  const input = String(inputElem.value || '').trim();
+  const parsed = parseSearchInput(inputElem.value);
+  const input = parsed.trimmed;
   if (!input) return;
 
-  const parts = input.split(/\s+/);
-  const prefix = parts[0].toLowerCase();
-  const query = parts.slice(1).join(' ');
+  const vars = store.get('VARS') || {};
+  const prefix = parsed.prefix;
+  const query = (prefix === 'set' || prefix === 'unset') ? parsed.query : expandVars(parsed.query, vars);
+  const rawArgs = (prefix === 'set' || prefix === 'unset') ? parsed.rawArgs : expandVars(parsed.rawArgs, vars);
 
   const clearInput = () => {
     inputElem.value = '';
@@ -2988,8 +4389,39 @@ function handleSearch(e) {
 
   if (prefix === 'help' || prefix === '?') { toggleShortcutsModal(); return; }
   if (prefix === 'reset') { restoreDefaultSites(); clearInput(); return; }
-  if (prefix === 'add' && query) {
-    const { text, prio } = parsePriority(query);
+  if (prefix === 'set') {
+    const m = rawArgs.match(/^([a-zA-Z0-9_.-]+)\s+([\s\S]+)$/);
+    if (!m) {
+      showOverlay('VARIABLES USAGE', 'Usage: set <name> <value>\nExample: set ip 10.10.14.2\nThen use {{ip}} in cheat-sheets, snippets, or commands.');
+      return;
+    }
+    const nextVars = store.get('VARS') || {};
+    nextVars[m[1]] = m[2];
+    store.set('VARS', nextVars);
+    clearInput();
+    showToast(`Variable set: {{${m[1]}}} = ${m[2]}`);
+    return;
+  }
+  if (prefix === 'unset') {
+    const name = query.trim();
+    const nextVars = store.get('VARS') || {};
+    if (!name || !Object.prototype.hasOwnProperty.call(nextVars, name)) {
+      showToast(name ? `Variable not found: ${name}` : 'Usage: unset <name>');
+      return;
+    }
+    delete nextVars[name];
+    store.set('VARS', nextVars);
+    clearInput();
+    showToast(`Variable removed: {{${name}}}`);
+    return;
+  }
+  if (prefix === 'vars') {
+    const entries = Object.entries(vars);
+    showOverlay('ENGAGEMENT VARIABLES', entries.length ? entries.map(([k, v]) => `{{${k}}} = ${v}`).join('\n') : 'No variables defined. Set one with: set ip 10.10.14.2');
+    return;
+  }
+  if (prefix === 'add' && rawArgs) {
+    const { text, prio } = parsePriority(rawArgs);
     const todos = store.get('TODOS');
     todos.push({ text, prio, done: false });
     store.set('TODOS', todos);
@@ -2997,8 +4429,8 @@ function handleSearch(e) {
     showToast("Task Added");
     return;
   }
-  if (prefix === 'focus' && query) {
-    setFocus(query);
+  if (prefix === 'focus' && rawArgs) {
+    setFocus(rawArgs);
     clearInput();
     return;
   }
@@ -3020,37 +4452,37 @@ function handleSearch(e) {
     const sheetKey = query.toLowerCase().trim();
     const cheatSheets = store.get('CHEATS') || {};
     if (sheetKey && cheatSheets[sheetKey]) {
-      showOverlay(`CHEAT-SHEET // ${sheetKey.toUpperCase()}`, cheatSheets[sheetKey], sheetKey);
+      showOverlay(`CHEAT-SHEET // ${sheetKey.toUpperCase()}`, expandVars(cheatSheets[sheetKey], vars), sheetKey);
     } else {
       const available = Object.keys(cheatSheets).join(', ') || '(none yet)';
       showOverlay(
         "AVAILABLE CHEAT-SHEETS",
-        `Type: cheat <name> (or add one with '+ Tool / Cheat' in Edit Mode ⌥E)\n\nAvailable: ${available}`,
+        `Type: cheat <name> (or add one with '+ Tool / Cheat' in Edit Mode ⌥G)\n\nAvailable: ${available}`,
         null
       );
     }
     closeOmniSuggestions();
     return;
   }
-  if (prefix === 'b64' && query) {
-    let out = `Encoded: ${btoa(unescape(encodeURIComponent(query)))}`;
-    try { out += `\nDecoded: ${decodeURIComponent(escape(atob(query)))}`; } catch (err) { out += `\nDecoded: (invalid base64)`; }
+  if (prefix === 'b64' && rawArgs) {
+    let out = `Encoded: ${btoa(unescape(encodeURIComponent(rawArgs)))}`;
+    try { out += `\nDecoded: ${decodeURIComponent(escape(atob(rawArgs)))}`; } catch (err) { out += `\nDecoded: (invalid base64)`; }
     showOverlay("BASE64 CODEC", out);
     return;
   }
-  if (prefix === 'url' && query) {
-    let out = `Encoded: ${encodeURIComponent(query)}`;
-    try { out += `\nDecoded: ${decodeURIComponent(query)}`; } catch (err) { out += `\nDecoded: (invalid escape sequence)`; }
+  if (prefix === 'url' && rawArgs) {
+    let out = `Encoded: ${encodeURIComponent(rawArgs)}`;
+    try { out += `\nDecoded: ${decodeURIComponent(rawArgs)}`; } catch (err) { out += `\nDecoded: (invalid escape sequence)`; }
     showOverlay("URL CODEC", out);
     return;
   }
-  if (prefix === 'hash' && query) {
-    computeHashes(query);
+  if (prefix === 'hash' && rawArgs) {
+    computeHashes(rawArgs);
     return;
   }
-  if (prefix === 'jwt' && query) {
+  if (prefix === 'jwt' && rawArgs) {
     try {
-      const segs = query.split('.');
+      const segs = rawArgs.split('.');
       if (segs.length < 2) throw new Error('not a JWT');
       const decode = (s) => {
         const b64 = s.replace(/-/g, '+').replace(/_/g, '/');
@@ -3110,18 +4542,18 @@ function handleSearch(e) {
     }
     return;
   }
-  if (prefix === 'hex' && query) {
-    const num = Number(query);
-    if (Number.isFinite(num) && query.trim() !== '') {
+  if (prefix === 'hex' && rawArgs) {
+    const num = Number(rawArgs);
+    if (Number.isFinite(num) && rawArgs.trim() !== '') {
       showOverlay("NUMBER BASE CONVERTER", `Decimal: ${num}\nHex:     0x${num.toString(16).toUpperCase()}\nBinary:  0b${num.toString(2)}\nOctal:   0o${num.toString(8)}`);
     } else {
-      const hexStr = Array.from(query).map(c => c.charCodeAt(0).toString(16).padStart(2, '0')).join(' ');
+      const hexStr = Array.from(rawArgs).map(c => c.charCodeAt(0).toString(16).padStart(2, '0')).join(' ');
       showOverlay("ASCII TO HEX", hexStr);
     }
     return;
   }
-  if (prefix === 'cidr' && query) {
-    showOverlay("SUBNET / CIDR CALCULATOR", calculateCidr(query));
+  if (prefix === 'cidr' && rawArgs) {
+    showOverlay("SUBNET / CIDR CALCULATOR", calculateCidr(rawArgs));
     return;
   }
   if (prefix === 'rev') {
@@ -3185,7 +4617,7 @@ function handleSearch(e) {
   }
 
   inputElem.value = '';
-  window.location.href = targetUrl;
+  openLink(targetUrl, undefined);
 }
 
 /**
@@ -3341,8 +4773,13 @@ async function computeHashes(text) {
   }
 }
     exports["initSearch"] = initSearch;
+    exports["COMMANDS"] = COMMANDS;
+    exports["parseSearchInput"] = parseSearchInput;
     exports["closeOmniSuggestions"] = closeOmniSuggestions;
     exports["handleSearch"] = handleSearch;
+    exports["evaluateExpression"] = evaluateExpression;
+    exports["calculateCidr"] = calculateCidr;
+    exports["generateRevShells"] = generateRevShells;
   });
 
   __def("edit", function (module, exports, __req) {
@@ -3397,7 +4834,7 @@ function toggleEditMode() {
     if (btn) {
       btn.classList.add('active');
       btn.innerHTML = '💾';
-      btn.title = 'Save Changes (⌥E)';
+      btn.title = 'Save Changes (⌥G)';
     }
     EDITABLE_IDS.forEach(id => {
       const el = document.getElementById(id);
@@ -3408,7 +4845,7 @@ function toggleEditMode() {
     if (btn) {
       btn.classList.remove('active');
       btn.innerHTML = '✏️';
-      btn.title = 'Enter Edit Mode (⌥E)';
+      btn.title = 'Enter Edit Mode (⌥G)';
     }
     EDITABLE_IDS.forEach(id => {
       const el = document.getElementById(id);
@@ -3506,8 +4943,8 @@ function handleKeydown(e) {
       KeyA: cycleAudio,
       KeyB: toggleBreathing,
       KeyT: cycleTheme,
-      KeyD: toggleDarkMode,
-      KeyE: toggleEditMode,
+      KeyL: toggleDarkMode,       // Alt+L (Alt+D conflicts with browser address bar on Windows)
+      KeyG: toggleEditMode,       // Alt+G (Alt+E conflicts with browser Edit menu on Windows)
       KeyK: toggleShortcutsModal,
     };
     const handler = handlers[e.code];
@@ -3573,6 +5010,212 @@ function handleClick(e) {
     exports["focusSearch"] = focusSearch;
   });
 
+  __def("taskbar", function (module, exports, __req) {
+    "use strict";
+    var storage = __req("storage");
+    var store = storage.store;
+
+/**
+ * Taskbar Module - Bottom shortcut bar visibility
+ *
+ * Controls the always-visible bottom shortcut bar (`#hint`). Supports three
+ * persisted behaviours, restored on refresh:
+ *
+ *   - 'always'  : bar stays visible (default)
+ *   - 'autohide': bar hides when the mouse leaves the bottom edge, reappears
+ *                 when the mouse approaches the bottom edge, and stays visible
+ *                 while the pointer is over the bar
+ *   - 'hidden'  : bar stays hidden until the toggle is used
+ *
+ * The temporary auto-hide show/hide is interaction state only; it never
+ * overwrites the saved preference. A dedicated toggle button (always
+ * reachable, even when the bar is hidden) cycles the persisted behaviour and
+ * reflects the current state in its icon/label.
+ */
+
+
+
+const PREF_KEY = 'TASKBAR_VIS';
+const MODES = ['always', 'autohide', 'hidden'];
+
+const EDGE_THRESHOLD = 64; // px from the bottom edge that counts as "near"
+const HIDE_DELAY = 1500;   // ms before auto-hide fires after leaving the edge
+
+let hintEl = null;
+let toggleEl = null;
+let mode = 'always';
+let hideTimer = null;
+let pointerOverHint = false;
+let pointerInEdge = false;
+
+function getMode() {
+  const stored = store.get(PREF_KEY);
+  return MODES.includes(stored) ? stored : 'always';
+}
+
+function setMode(next) {
+  if (!MODES.includes(next)) return;
+  mode = next;
+  store.set(PREF_KEY, mode);
+  apply();
+}
+
+function iconFor(m) {
+  return m === 'always' ? '📌' : m === 'autohide' ? '↕' : '❌';
+}
+
+function labelFor(m) {
+  return {
+    always: 'Taskbar: always visible',
+    autohide: 'Taskbar: auto-hide',
+    hidden: 'Taskbar: hidden',
+  }[m];
+}
+
+function isTemporarilyVisible() {
+  return hintEl ? hintEl.dataset.visibility !== 'hidden' : false;
+}
+
+function apply() {
+  if (!hintEl || !toggleEl) return;
+  const hidden = mode === 'hidden';
+  hintEl.dataset.visibility = hidden ? 'hidden' : 'visible';
+  hintEl.setAttribute('aria-hidden', hidden ? 'true' : 'false');
+  toggleEl.textContent = iconFor(mode);
+  const label = labelFor(mode);
+  toggleEl.setAttribute('aria-label', label);
+  toggleEl.setAttribute('title', label);
+  toggleEl.dataset.mode = mode;
+  toggleEl.setAttribute('aria-pressed', String(mode !== 'hidden'));
+
+  if (mode === 'autohide') {
+    // Start visible, then hide after delay when pointer is not near/over.
+    show();
+    if (!pointerOverHint && !pointerInEdge) scheduleHide();
+  } else {
+    cancelHide();
+  }
+}
+
+function show() {
+  if (!hintEl) return;
+  cancelHide();
+  hintEl.dataset.visibility = 'visible';
+  hintEl.setAttribute('aria-hidden', 'false');
+}
+
+function hide() {
+  if (!hintEl) return;
+  if (mode !== 'autohide') return;
+  if (pointerOverHint || pointerInEdge) return;
+  hintEl.dataset.visibility = 'hidden';
+  hintEl.setAttribute('aria-hidden', 'true');
+}
+
+function scheduleHide() {
+  cancelHide();
+  if (mode !== 'autohide') return;
+  hideTimer = setTimeout(hide, HIDE_DELAY);
+}
+
+function cancelHide() {
+  if (hideTimer) {
+    clearTimeout(hideTimer);
+    hideTimer = null;
+  }
+}
+
+function onToggle() {
+  const idx = MODES.indexOf(mode);
+  setMode(MODES[(idx + 1) % MODES.length]);
+  if (typeof window.showToast === 'function') {
+    window.showToast(labelFor(mode));
+  }
+}
+
+function updateEdgeState(clientY) {
+  const nearBottom = typeof clientY === 'number' && clientY > window.innerHeight - EDGE_THRESHOLD;
+  pointerInEdge = nearBottom;
+  if (mode !== 'autohide') return;
+  if (nearBottom || pointerOverHint) {
+    show();
+  } else {
+    scheduleHide();
+  }
+}
+
+function onPointerMove(e) {
+  if (mode !== 'autohide') return;
+  updateEdgeState(e.clientY);
+}
+
+function onPointerDown(e) {
+  if (mode !== 'autohide') return;
+  // Touch/click near bottom edge reveals the bar.
+  const y = e.clientY ?? (e.touches && e.touches[0] ? e.touches[0].clientY : undefined);
+  updateEdgeState(y);
+}
+
+function onHintEnter() {
+  pointerOverHint = true;
+  if (mode === 'autohide') show();
+}
+
+function onHintLeave() {
+  pointerOverHint = false;
+  if (mode === 'autohide') scheduleHide();
+}
+
+function onHintFocusIn() {
+  pointerOverHint = true;
+  if (mode === 'autohide') show();
+}
+
+function onHintFocusOut(e) {
+  const next = e.relatedTarget;
+  if (next && hintEl && hintEl.contains(next)) return;
+  pointerOverHint = false;
+  if (mode === 'autohide') scheduleHide();
+}
+
+function initTaskbar() {
+  hintEl = document.getElementById('hint');
+  toggleEl = document.getElementById('taskbar-toggle');
+  if (!hintEl || !toggleEl) return;
+
+  mode = getMode();
+
+  toggleEl.type = 'button';
+  toggleEl.addEventListener('click', onToggle);
+
+  hintEl.addEventListener('mouseenter', onHintEnter);
+  hintEl.addEventListener('mouseleave', onHintLeave);
+  hintEl.addEventListener('focusin', onHintFocusIn);
+  hintEl.addEventListener('focusout', onHintFocusOut);
+  // Keep visible while interacting by touch.
+  hintEl.addEventListener('touchstart', () => {
+    pointerOverHint = true;
+    if (mode === 'autohide') show();
+  }, { passive: true });
+  hintEl.addEventListener('touchend', () => {
+    pointerOverHint = false;
+    if (mode === 'autohide') scheduleHide();
+  }, { passive: true });
+
+  // Edge detection for mouse and touch pointers.
+  window.addEventListener('mousemove', onPointerMove, { passive: true });
+  window.addEventListener('pointerdown', onPointerDown, { passive: true });
+  window.addEventListener('touchstart', (e) => {
+    const t = e.touches && e.touches[0];
+    if (t) onPointerDown(t);
+  }, { passive: true });
+
+  apply();
+}
+
+    exports["initTaskbar"] = initTaskbar;
+  });
+
   __def("main", function (module, exports, __req) {
     "use strict";
     var storage = __req("storage");
@@ -3583,11 +5226,13 @@ function handleClick(e) {
     var openDockModal = dock.openDockModal;
     var closeDockModal = dock.closeDockModal;
     var saveDockSite = dock.saveDockSite;
+    var renderDock = dock.renderDock;
     var bookmarks = __req("bookmarks");
     var initBookmarks = bookmarks.initBookmarks;
     var openSiteModal = bookmarks.openSiteModal;
     var closeSiteModal = bookmarks.closeSiteModal;
     var saveNewSite = bookmarks.saveNewSite;
+    var renderBookmarks = bookmarks.renderBookmarks;
     var gmail = __req("gmail");
     var initGmail = gmail.initGmail;
     var openGmailModal = gmail.openGmailModal;
@@ -3627,25 +5272,30 @@ function handleClick(e) {
     var initScratchpad = scratchpad.initScratchpad;
     var toggleScratchpad = scratchpad.toggleScratchpad;
     var downloadScratchpad = scratchpad.downloadScratchpad;
-    var exportAllData = scratchpad.exportAllData;
-    var triggerImportData = scratchpad.triggerImportData;
-    var importAllData = scratchpad.importAllData;
     var renderPomoChart = scratchpad.renderPomoChart;
+    var backup = __req("backup");
+    var exportAllData = backup.exportAllData;
+    var triggerImportData = backup.triggerImportData;
+    var importAllData = backup.importAllData;
+    var hero = __req("hero");
+    var initHero = hero.initHero;
+    var saveHeroText = hero.saveHeroText;
     var theme = __req("theme");
     var initTheme = theme.initTheme;
     var cycleTheme = theme.cycleTheme;
     var toggleDarkMode = theme.toggleDarkMode;
-    var THEMES = theme.THEMES;
-    var getThemeIndex = theme.getThemeIndex;
     var getActiveTheme = theme.getActiveTheme;
-    var hero = __req("hero");
-    var initHero = hero.initHero;
-    var saveHeroText = hero.saveHeroText;
+    var cycleFaviconMode = theme.cycleFaviconMode;
+    var initFaviconUI = theme.initFaviconUI;
+    var cycleLinkOpenMode = theme.cycleLinkOpenMode;
+    var initLinkUI = theme.initLinkUI;
     var edit = __req("edit");
     var initEditMode = edit.initEditMode;
     var toggleEditMode = edit.toggleEditMode;
     var keyboard = __req("keyboard");
     var initKeyboard = keyboard.initKeyboard;
+    var taskbar = __req("taskbar");
+    var initTaskbar = taskbar.initTaskbar;
     var shortcuts = __req("shortcuts");
     var toggleShortcutsModal = shortcuts.toggleShortcutsModal;
     var closeShortcutsModal = shortcuts.closeShortcutsModal;
@@ -3691,6 +5341,8 @@ function handleClick(e) {
 
 
 
+
+
 /* ------------------------------------------------------------------
  * Global bridge for inline HTML event handlers (onclick="...").
  * Inline attributes resolve against `window`, so every handler used in
@@ -3712,10 +5364,30 @@ const GLOBAL_HANDLERS = {
   switchWidgetTab, clearDoneTodos, addTodo, addHabit, addSnippet,
   // Timer
   startCustomPomodoro, togglePomodoro, resetStatus,
-  // Audio / scratchpad / theme
+  // Audio / scratchpad / backup
   cycleAudio, toggleScratchpad, downloadScratchpad,
   exportAllData, triggerImportData, importAllData,
-  cycleTheme,
+  // Appearance
+  cycleTheme, toggleDarkMode,
+  // Favicon privacy mode: cycle + re-render bookmarks & dock so icons update.
+  cycleFaviconModeHandler: () => {
+    const mode = cycleFaviconMode();
+    renderBookmarks();
+    renderDock();
+    const msg = mode === 'google'
+      ? 'Favicons: Google (sends bookmarked domains to google.com)'
+      : mode === 'letter'
+        ? 'Favicons: Local Letter Icons (offline)'
+        : 'Favicons: Off (offline)';
+    showToast(msg);
+  },
+  // Link opening preference: current tab vs new tab (+ re-render links).
+  cycleLinkOpenModeHandler: () => {
+    const mode = cycleLinkOpenMode();
+    renderBookmarks();
+    renderDock();
+    showToast(mode === 'newtab' ? 'Links: Open in New Tab' : 'Links: Open in Current Tab');
+  },
   // Hero / edit / zen / breathing
   saveHeroText, toggleEditMode, toggleZenMode, toggleBreathing,
   // Shortcuts modal
@@ -3724,8 +5396,6 @@ const GLOBAL_HANDLERS = {
   setFocus, clearFocus, renderFocus,
   // Toasts + reset
   showToast, restoreDefaultSites,
-  // Appearance
-  cycleTheme, toggleDarkMode,
 };
 
 Object.entries(GLOBAL_HANDLERS).forEach(([name, fn]) => {
@@ -3735,38 +5405,64 @@ Object.entries(GLOBAL_HANDLERS).forEach(([name, fn]) => {
 // Expose store for debugging / power users.
 window.store = store;
 
+let initialized = false;
+
 function updateKeyboardHints() {
+  const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || '');
+  const prefix = isMac ? '⌥' : 'Alt+';
   document.querySelectorAll('kbd[data-k]').forEach(k => {
-    k.textContent = '⌥' + k.dataset.k;
+    k.textContent = prefix + k.dataset.k;
   });
 }
 
 function init() {
-  initTheme();
-  initHero();
-  initEditMode();
-  initDock();
-  initBookmarks();
-  initGmail();
-  initTools();
-  initWidget();
-  initWidgetEvents();
-  initSearch();
-  initTimer();
-  initAudio();
-  initScratchpad();
-  initKeyboard();
-  initZen();
+  if (initialized) return;
+  initialized = true;
 
-  renderFocus();
-  renderPomoChart();
-  updateKeyboardHints();
+  const steps = [
+    ['theme', initTheme],
+    ['favicon', initFaviconUI],
+    ['link', initLinkUI],
+    ['hero', initHero],
+    ['edit', initEditMode],
+    ['dock', initDock],
+    ['bookmarks', initBookmarks],
+    ['gmail', initGmail],
+    ['tools', initTools],
+    ['widget', initWidget],
+    ['widgetEvents', initWidgetEvents],
+    ['search', initSearch],
+    ['timer', initTimer],
+    ['audio', initAudio],
+    ['scratchpad', initScratchpad],
+    ['keyboard', initKeyboard],
+    ['taskbar', initTaskbar],
+    ['zen', initZen],
+  ];
 
-  // initTheme() already painted the correct label; re-assert it in case the
-  // badge element was not present during that call.
-  const themeNameEl = document.getElementById('theme-name');
-  const activeTheme = getActiveTheme();
-  if (themeNameEl && activeTheme) themeNameEl.textContent = activeTheme.name;
+  const failed = [];
+  for (const [name, fn] of steps) {
+    try {
+      fn();
+    } catch (e) {
+      console.error(`Warmode: initialization failed — ${name}`, e);
+      failed.push(name);
+    }
+  }
+
+  try { renderFocus(); } catch (e) { console.error('Warmode: renderFocus failed', e); }
+  try { renderPomoChart(); } catch (e) { console.error('Warmode: renderPomoChart failed', e); }
+  try { updateKeyboardHints(); } catch (e) { console.error('Warmode: updateKeyboardHints failed', e); }
+
+  try {
+    const themeNameEl = document.getElementById('theme-name');
+    const activeTheme = getActiveTheme();
+    if (themeNameEl && activeTheme) themeNameEl.textContent = activeTheme.name;
+  } catch (e) { console.error('Warmode: theme label re-assert failed', e); }
+
+  if (failed.length) {
+    showToast(`⚠ Some modules failed to initialize: ${failed.join(', ')}`);
+  }
 }
 
 if (document.readyState === 'loading') {
@@ -3774,6 +5470,7 @@ if (document.readyState === 'loading') {
 } else {
   init();
 }
+
   });
 
   // Entry point: requiring main runs its DOMContentLoaded bootstrap.

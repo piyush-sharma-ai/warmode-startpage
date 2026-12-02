@@ -2,11 +2,11 @@
  * Scratchpad Module - Brain dump, telemetry, and JSON backup/restore
  */
 
-import { store } from './storage.js';
-import { showToast, dayKey } from './core.js';
+import { store, readWithLegacy } from './storage.js';
+import { showToast, dayKey, debounce } from './core.js';
 import { exportAllData, triggerImportData, importAllData } from './backup.js';
 
-const SCRATCHPAD_KEY = 'traichu_scratchpad';
+const SCRATCHPAD_KEY = 'warmode_scratchpad';
 
 export function initScratchpad() {
   const sp = document.getElementById('scratchpad');
@@ -15,8 +15,15 @@ export function initScratchpad() {
   sp.value = store.get('SCRATCHPAD') || '';
   updateScratchpadStats();
 
+  const saveScratchpad = debounce((value) => {
+    const ok = store.set('SCRATCHPAD', value);
+    if (!ok) {
+      showToast('Storage full — scratchpad changes were not saved');
+    }
+  }, 300);
+
   sp.addEventListener('input', (e) => {
-    store.set('SCRATCHPAD', e.target.value);
+    saveScratchpad(e.target.value);
     updateScratchpadStats();
   });
 
@@ -77,7 +84,7 @@ export function renderPomoChart() {
   let maxVal = 4;
   for (let i = 6; i >= 0; i--) {
     const d = new Date(Date.now() - i * 864e5);
-    const count = +localStorage.getItem('traichu_pomo_' + dayKey(d)) || 0;
+    const count = +readWithLegacy('warmode_pomo_' + dayKey(d)) || 0;
     if (count > maxVal) maxVal = count;
     const lbl = d.toLocaleDateString('en-US', { weekday: 'narrow' });
     days.push({ lbl, count });

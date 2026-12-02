@@ -1,25 +1,406 @@
 /**
- * Timer Module - Clock, Pomodoro, Day Progress
+ * Timer Module - Pomodoro, Day Progress & Focus Minutes Ledger
+ *
+ * Timing strategy: the Pomodoro is driven by WALL-CLOCK time, not by
+ * decrementing a counter once per second. Browsers throttle background-tab
+ * timers (sometimes to ~1/minute), which would make a decrement-based timer
+ * run long. By recording the start instant and computing the remaining time
+ * from Date.now() on every tick, the countdown stays accurate regardless of
+ * throttling.
+ *
+ * Persistence: the full session state (startMs, duration, plannedDurationMs,
+ * label, status, remainingMs) is written to localStorage on every change. On
+ * init the session is restored and, if it was running, the correct remaining
+ * time is recomputed from timestamps.
+ *
+ * Multi-tab: state changes are broadcast on a BroadcastChannel and the
+ * window `storage` event is observed, so the same timer never runs twice
+ * across tabs and all tabs stay in sync.
+ *
+ * Focus ledger: separates full Pomodoro session count (>= 15 min) from actual
+ * focus minutes so short sessions still record minutes without inflating the
+ * Pomodoro session counter.
  */
 
 import { showToast, dayKey } from './core.js';
+import { store, readWithLegacy } from './storage.js';
 import { renderPomoChart } from './scratchpad.js';
 
-let isPomodoroActive = false;
+const POMO_CHANNEL = 'warmode-pomo';
+const STATUS_IDLE = 'idle';
+const STATUS_RUNNING = 'running';
+const STATUS_PAUSED = 'paused';
+const STATUS_COMPLETED = 'completed';
+
+/** Minimum duration (in minutes) required to count as a full Pomodoro session. */
+export const MIN_POMO_SESSION_MINUTES = 15;
+
 let pomodoroTimer = null;
-let pomodoroSeconds = 25 * 60;
 let clockLoopStarted = false;
+let broadcastChannel = null;
+let silencingBroadcast = false;
+let storageListenerBound = false;
+
+let state = {
+  startMs: 0,
+  duration: 0,
+  plannedDurationMs: 0,
+  label: 'POMODORO',
+  status: STATUS_IDLE,
+  remainingMs: 0,
+};
+
+function defaultState() {
+  return {
+    startMs: 0,
+    duration: 0,
+    plannedDurationMs: 0,
+    label: 'POMODORO',
+    status: STATUS_IDLE,
+    remainingMs: 0,
+  };
+}
+
+export function sanitizeTimerState(raw) {
+  if (!raw || typeof raw !== 'object') return defaultState();
+  const status = [STATUS_IDLE, STATUS_RUNNING, STATUS_PAUSED, STATUS_COMPLETED].includes(raw.status)
+    ? raw.status
+    : STATUS_IDLE;
+  const label = typeof raw.label === 'string' && raw.label ? raw.label : 'POMODORO';
+  const startMs = Number.isFinite(raw.startMs) && raw.startMs >= 0 ? raw.startMs : 0;
+  const duration = Number.isFinite(raw.duration) && raw.duration > 0 ? raw.duration : 0;
+  const plannedDurationMs = Number.isFinite(raw.plannedDurationMs) && raw.plannedDurationMs > 0
+    ? raw.plannedDurationMs
+    : duration;
+  const remainingMs = Number.isFinite(raw.remainingMs) && raw.remainingMs >= 0 ? raw.remainingMs : 0;
+
+  // Guard against corrupt running/paused states missing timing data.
+  if (status === STATUS_RUNNING && (startMs <= 0 || duration <= 0)) {
+    return defaultState();
+  }
+  if (status === STATUS_PAUSED && remainingMs <= 0) {
+    return defaultState();
+  }
+
+  return { startMs, duration, plannedDurationMs, label, status, remainingMs };
+}
+
+function loadState() {
+  try {
+    const raw = store.get('POMO_STATE');
+    state = sanitizeTimerState(raw);
+  } catch (e) {
+    console.error('Warmode: failed to load timer state', e);
+    state = defaultState();
+  }
+  return state;
+}
+
+function saveState() {
+  try {
+    store.set('POMO_STATE', state);
+  } catch (e) {
+    console.error('Warmode: failed to save timer state', e);
+  }
+  broadcastState();
+}
+
+function getChannel() {
+  if (!broadcastChannel && typeof BroadcastChannel !== 'undefined') {
+    try {
+      broadcastChannel = new BroadcastChannel(POMO_CHANNEL);
+      broadcastChannel.onmessage = (ev) => {
+        if (silencingBroadcast) return;
+        const msg = ev && ev.data;
+        if (!msg || !msg.state) return;
+        const incoming = sanitizeTimerState(msg.state);
+        const same =
+          incoming.status === state.status &&
+          incoming.label === state.label &&
+          incoming.duration === state.duration &&
+          Math.abs((incoming.startMs || 0) - (state.startMs || 0)) < 1000 &&
+          Math.abs(incoming.remainingMs - state.remainingMs) < 1000;
+        if (!same) {
+          state = incoming;
+          stopInterval();
+          renderFromState();
+          if (incoming.status === STATUS_RUNNING) startInterval();
+        }
+      };
+    } catch (e) {
+      broadcastChannel = null;
+    }
+  }
+  return broadcastChannel;
+}
+
+function broadcastState() {
+  const ch = getChannel();
+  if (!ch) return;
+  silencingBroadcast = true;
+  try { ch.postMessage({ type: 'pomo-state', state }); } catch (e) { /* best effort */ }
+  setTimeout(() => { silencingBroadcast = false; }, 50);
+}
+
+/** Remaining whole seconds derived from the stored wall-clock state. */
+function remainingSeconds(nowMs = Date.now()) {
+  if (state.status !== STATUS_RUNNING) return Math.max(0, Math.round(state.remainingMs / 1000));
+  const elapsed = Math.max(0, nowMs - state.startMs);
+  return Math.max(0, Math.round((state.duration - elapsed) / 1000));
+}
+
+function formatClock(totalSeconds) {
+  const mins = Math.floor(totalSeconds / 60).toString().padStart(2, '0');
+  const secs = (totalSeconds % 60).toString().padStart(2, '0');
+  return `⏱ ${mins}:${secs}`;
+}
+
+function stopInterval() {
+  if (pomodoroTimer) {
+    clearInterval(pomodoroTimer);
+    pomodoroTimer = null;
+  }
+}
+
+function startInterval() {
+  stopInterval();
+  pomodoroTimer = setInterval(() => {
+    const remaining = remainingSeconds();
+    if (remaining <= 0) {
+      finishPomodoro();
+      return;
+    }
+    renderClock(remaining);
+  }, 1000);
+}
+
+function renderClock(seconds) {
+  const clockElem = document.getElementById('clock-display');
+  const text = formatClock(seconds);
+  if (clockElem) clockElem.innerText = text;
+  document.title = text + ' · WarMode';
+}
+
+function renderSysStatus() {
+  const sysStatus = document.getElementById('sys-status');
+  if (!sysStatus) return;
+  if (state.status === STATUS_IDLE || state.status === STATUS_COMPLETED) {
+    const n = getPomoCount();
+    if (n > 0) {
+      sysStatus.innerText = `🍅 ${n} today`;
+      sysStatus.hidden = false;
+      sysStatus.style.color = 'var(--color-success)';
+    } else {
+      sysStatus.innerText = '';
+      sysStatus.hidden = true;
+    }
+    return;
+  }
+  const mins = Math.max(1, Math.round((state.plannedDurationMs || state.duration) / 60000));
+  const suffix = state.status === STATUS_PAUSED ? ' · PAUSED' : '';
+  sysStatus.innerText = `[${state.label}: ${mins}m${suffix}]`;
+  sysStatus.hidden = false;
+  sysStatus.style.color = state.label === 'BREAK' ? 'var(--color-primary)' : 'var(--color-warning)';
+}
+
+function renderFromState() {
+  renderSysStatus();
+  if (state.status === STATUS_RUNNING) {
+    renderClock(remainingSeconds());
+  } else if (state.status === STATUS_PAUSED) {
+    renderClock(Math.round(state.remainingMs / 1000));
+  } else {
+    dateTime();
+    const clockElem = document.getElementById('clock-display');
+    if (clockElem) clockElem.innerText = new Date().toLocaleTimeString();
+    document.title = 'WarMode';
+  }
+  renderPomoChart();
+}
 
 export function initTimer() {
-  dateTime();
   updateDay();
   setInterval(updateDay, 60000);
-  resetStatus();
+  loadState();
+  getChannel();
+
+  if (!storageListenerBound) {
+    storageListenerBound = true;
+    window.addEventListener('storage', (ev) => {
+      if (!ev || ev.key !== 'warmode_pomo_state') return;
+      try {
+        const incoming = sanitizeTimerState(JSON.parse(ev.newValue || 'null'));
+        if (incoming) {
+          state = incoming;
+          stopInterval();
+          renderFromState();
+          if (incoming.status === STATUS_RUNNING) startInterval();
+        }
+      } catch (e) { /* ignore malformed cross-tab state */ }
+    });
+  }
+
+  stopInterval();
+  if (state.status === STATUS_RUNNING) {
+    if (remainingSeconds() <= 0) {
+      finishPomodoro();
+      return;
+    }
+    renderFromState();
+    startInterval();
+  } else {
+    renderFromState();
+  }
+}
+
+/** One-second live clock when no Pomodoro is active. */
+function dateTime() {
+  const clockElem = document.getElementById('clock-display');
+  if (clockElem && (state.status === STATUS_IDLE || state.status === STATUS_COMPLETED)) {
+    clockElem.innerText = new Date().toLocaleTimeString();
+  }
+  if (!clockLoopStarted) {
+    clockLoopStarted = true;
+    setInterval(() => {
+      if (state.status === STATUS_IDLE || state.status === STATUS_COMPLETED) {
+        const el = document.getElementById('clock-display');
+        if (el) el.innerText = new Date().toLocaleTimeString();
+      }
+    }, 1000);
+  }
+}
+
+function updateDay() {
+  const n = new Date();
+  const p = Math.round((n - new Date(n.getFullYear(), n.getMonth(), n.getDate())) / 864e5 * 100);
+  const bar = document.getElementById('dp-bar'), txt = document.getElementById('dp-txt');
+  if (bar) bar.style.width = p + '%';
+  if (txt) txt.textContent = 'Day ' + p + '%';
+}
+
+function getPomoCount(dateObj = new Date()) {
+  return +readWithLegacy('warmode_pomo_' + dayKey(dateObj)) || 0;
+}
+
+function bumpPomo() {
+  const key = 'warmode_pomo_' + dayKey(new Date());
+  const n = getPomoCount() + 1;
+  try { localStorage.setItem(key, String(n)); } catch (e) { /* best effort */ }
+}
+
+/**
+ * Pure helper to append a completed focus session into the focus ledger.
+ * Separates full Pomodoro session count (>= MIN_POMO_SESSION_MINUTES) from
+ * actual focus minutes.
+ */
+export function appendFocusLedger(ledger, { durationMs, label = 'POMODORO', completedAt = Date.now(), date = dayKey(new Date(completedAt)) }) {
+  const base = (ledger && typeof ledger === 'object') ? ledger : {};
+  const sessions = Array.isArray(base.sessions) ? base.sessions.slice() : [];
+  const overall = (base.totals && base.totals.overall)
+    ? { sessions: Number(base.totals.overall.sessions) || 0, minutes: Number(base.totals.overall.minutes) || 0 }
+    : { sessions: 0, minutes: 0 };
+  const dailyMap = (base.totals && base.totals.daily && typeof base.totals.daily === 'object')
+    ? { ...base.totals.daily }
+    : {};
+
+  const safeDurationMs = Number.isFinite(durationMs) && durationMs > 0 ? durationMs : 0;
+  const minutes = Math.round((safeDurationMs / 60000) * 10) / 10;
+  const countsAsFullSession = minutes >= MIN_POMO_SESSION_MINUTES;
+
+  const entry = {
+    id: (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function')
+      ? crypto.randomUUID()
+      : String(completedAt),
+    label,
+    durationMs: safeDurationMs,
+    minutes,
+    countedAsPomodoro: countsAsFullSession,
+    completedAt,
+    date,
+  };
+
+  sessions.push(entry);
+  overall.minutes = Math.round((overall.minutes + minutes) * 10) / 10;
+  if (countsAsFullSession) overall.sessions += 1;
+
+  const prevDay = dailyMap[date] || { sessions: 0, minutes: 0 };
+  dailyMap[date] = {
+    sessions: (Number(prevDay.sessions) || 0) + (countsAsFullSession ? 1 : 0),
+    minutes: Math.round(((Number(prevDay.minutes) || 0) + minutes) * 10) / 10,
+  };
+
+  return {
+    sessions,
+    totals: { overall, daily: dailyMap },
+  };
+}
+
+function recordFocusSession() {
+  if (state.label !== 'POMODORO') return { countedAsPomodoro: false, minutes: 0 };
+  const now = Date.now();
+  const date = dayKey(new Date(now));
+  const durationMs = state.plannedDurationMs || state.duration || 25 * 60 * 1000;
+  const minutes = Math.round((durationMs / 60000) * 10) / 10;
+  const countedAsPomodoro = minutes >= MIN_POMO_SESSION_MINUTES;
+
+  try {
+    const ledger = store.get('FOCUS_LEDGER');
+    const updated = appendFocusLedger(ledger, {
+      durationMs,
+      label: state.label,
+      completedAt: now,
+      date,
+    });
+    store.set('FOCUS_LEDGER', updated);
+  } catch (e) {
+    console.error('Warmode: failed to record focus session', e);
+  }
+
+  if (countedAsPomodoro) bumpPomo();
+  return { countedAsPomodoro, minutes };
+}
+
+/** Request notification permission at most once, when a user starts a session. */
+let notificationPermissionAsked = false;
+
+function ensureNotificationPermission() {
+  if (notificationPermissionAsked) return;
+  if (typeof Notification === 'undefined') return;
+  notificationPermissionAsked = true;
+  if (Notification.permission === 'default') {
+    try {
+      const p = Notification.requestPermission();
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    } catch (e) { /* denied/unavailable */ }
+  }
+}
+
+function showCompletionNotification() {
+  if (typeof Notification === 'undefined') return;
+  if (Notification.permission === 'default') {
+    ensureNotificationPermission();
+  }
+  if (Notification.permission !== 'granted') return;
+  try {
+    new Notification(
+      state.label === 'BREAK' ? '☕ Break complete' : '🍅 Focus session complete',
+      {
+        body: state.label === 'BREAK'
+          ? 'Your break is over. Ready for WarMode.'
+          : 'Your focus session finished. Take a well-earned break.',
+        icon: 'favicons-warmode/favicon-32x32.png',
+        tag: 'warmode-pomodoro-complete',
+        renotify: false,
+      }
+    );
+  } catch (e) { /* notifications blocked */ }
 }
 
 function playCompletionChime() {
   try {
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const Ctor = window.AudioContext || window.webkitAudioContext;
+    if (!Ctor) return;
+    const ctx = new Ctor();
     [528, 660, 792].forEach((freq, idx) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
@@ -36,106 +417,117 @@ function playCompletionChime() {
   } catch (e) {}
 }
 
-function dateTime() {
-  const clockElem = document.getElementById('clock-display');
-  if (clockElem && !isPomodoroActive) {
-    clockElem.innerText = new Date().toLocaleTimeString();
+function finishPomodoro() {
+  stopInterval();
+  const completedLabel = state.label;
+  state.status = STATUS_COMPLETED;
+  state.remainingMs = 0;
+  saveState();
+  if (completedLabel !== 'BREAK') {
+    recordFocusSession();
   }
-  if (!clockLoopStarted) {
-    clockLoopStarted = true;
-    setInterval(dateTime, 1000);
-  }
-}
-
-export function resetStatus() {
-  const sysStatus = document.getElementById('sys-status');
-  if (sysStatus) {
-    const n = getPomoCount();
-    // Only surface the chip when there is something meaningful to say; an
-    // idle "SYSTEM: ACTIVE" banner is pure noise.
-    if (n > 0) {
-      sysStatus.innerText = `🍅 ${n} today`;
-      sysStatus.hidden = false;
-    } else {
-      sysStatus.innerText = '';
-      sysStatus.hidden = true;
-    }
-    sysStatus.style.color = 'var(--color-success)';
-  }
+  playCompletionChime();
+  showCompletionNotification();
+  renderSysStatus();
   document.title = 'WarMode';
+  showToast(completedLabel === 'BREAK'
+    ? '☕ Break complete! Ready for WarMode.'
+    : '🍅 Focus session complete! Take a 5m break.');
   renderPomoChart();
 }
 
-function getPomoCount(dateObj = new Date()) {
-  return +localStorage.getItem('traichu_pomo_' + dayKey(dateObj)) || 0;
-}
-
-function bumpPomo() {
-  localStorage.setItem('traichu_pomo_' + dayKey(new Date()), getPomoCount() + 1);
-}
-
-export function startCustomPomodoro(minutes = 25, label = "POMODORO") {
-  clearInterval(pomodoroTimer);
-  isPomodoroActive = true;
-  pomodoroSeconds = Math.max(1, Math.round(minutes * 60));
-
-  const sysStatus = document.getElementById('sys-status');
-  const clockElem = document.getElementById('clock-display');
-  if (sysStatus) {
-    sysStatus.innerText = `[${label}: ${minutes}m]`;
-    sysStatus.hidden = false;
-    sysStatus.style.color = label === "BREAK" ? "var(--color-primary)" : "var(--color-warning)";
-  }
-
-  const tick = () => {
-    const mins = Math.floor(pomodoroSeconds / 60).toString().padStart(2, '0');
-    const secs = (pomodoroSeconds % 60).toString().padStart(2, '0');
-    if (clockElem) clockElem.innerText = `⏱ ${mins}:${secs}`;
-    document.title = `⏱ ${mins}:${secs} · WarMode`;
+/**
+ * Start (or restart) a Pomodoro session. Idempotent: calling while already
+ * running resets to the new duration without spawning a second interval.
+ */
+export function startCustomPomodoro(minutes = 25, label = 'POMODORO') {
+  stopInterval();
+  const durationMs = Math.max(1000, Math.round(minutes * 60 * 1000));
+  state = {
+    startMs: Date.now(),
+    duration: durationMs,
+    plannedDurationMs: durationMs,
+    label,
+    status: STATUS_RUNNING,
+    remainingMs: durationMs,
   };
+  ensureNotificationPermission();
+  saveState();
+  renderSysStatus();
+  renderClock(remainingSeconds());
+  startInterval();
+  showToast(`🍅 ${minutes}m ${label === 'BREAK' ? 'Break' : 'Focus'} session started`);
+}
 
-  tick();
-  pomodoroTimer = setInterval(() => {
-    pomodoroSeconds--;
-    if (pomodoroSeconds <= 0) {
-      pomodoroSeconds = 0;
-      clearInterval(pomodoroTimer);
-      pomodoroTimer = null;
-      isPomodoroActive = false;
-      if (label !== "BREAK") bumpPomo();
-      playCompletionChime();
-      resetStatus();
-      dateTime();
-      showToast(label === "BREAK" ? "Break complete! Ready for WarMode." : "🍅 Focus session complete! Take a 5m break.");
-      return;
-    }
-    tick();
-  }, 1000);
+/** Pause a running session, snapshotting remaining time. */
+export function pausePomodoro() {
+  if (state.status !== STATUS_RUNNING) return;
+  const remaining = remainingSeconds() * 1000;
+  state.status = STATUS_PAUSED;
+  state.remainingMs = remaining;
+  state.startMs = 0;
+  stopInterval();
+  saveState();
+  renderSysStatus();
+  renderClock(Math.round(state.remainingMs / 1000));
+  showToast('Timer paused');
+}
+
+/** Resume a paused session from its exact remaining time. */
+export function resumePomodoro() {
+  if (state.status !== STATUS_PAUSED) return;
+  const rem = Math.max(1000, state.remainingMs);
+  state.status = STATUS_RUNNING;
+  state.duration = rem;
+  state.startMs = Date.now();
+  saveState();
+  renderSysStatus();
+  renderClock(remainingSeconds());
+  startInterval();
+  showToast('Timer resumed');
+}
+
+/** Reset to idle, discarding any in-progress session. */
+export function resetPomodoro() {
+  stopInterval();
+  state = defaultState();
+  saveState();
+  renderSysStatus();
+  dateTime();
+  document.title = 'WarMode';
+  renderPomoChart();
+  showToast('Timer reset');
 }
 
 export function togglePomodoro() {
-  if (!isPomodoroActive) {
-    startCustomPomodoro(25, "POMODORO");
-    showToast("🍅 25m Focus Session Started");
-  } else {
-    clearInterval(pomodoroTimer);
-    pomodoroTimer = null;
-    isPomodoroActive = false;
-    resetStatus();
-    dateTime();
-    showToast("Timer Stopped");
+  if (state.status === STATUS_RUNNING) {
+    pausePomodoro();
+    return;
   }
+  if (state.status === STATUS_PAUSED) {
+    resumePomodoro();
+    return;
+  }
+  startCustomPomodoro(25, 'POMODORO');
 }
 
-function updateDay() {
-  const n = new Date();
-  const p = Math.round((n - new Date(n.getFullYear(), n.getMonth(), n.getDate())) / 864e5 * 100);
-  const bar = document.getElementById('dp-bar'), txt = document.getElementById('dp-txt');
-  if (bar) bar.style.width = p + '%';
-  if (txt) txt.textContent = 'Day ' + p + '%';
+export function resetStatus() {
+  renderSysStatus();
+  if (state.status === STATUS_IDLE || state.status === STATUS_COMPLETED) {
+    document.title = 'WarMode';
+  }
+  renderPomoChart();
 }
-
 
 export function getPomodoroState() {
-  return { isPomodoroActive, pomodoroTimer, pomodoroSeconds };
+  return {
+    isPomodoroActive: state.status === STATUS_RUNNING,
+    pomodoroSeconds: remainingSeconds(),
+    label: state.label,
+    status: state.status,
+    remainingMs: state.status === STATUS_RUNNING ? remainingSeconds() * 1000 : state.remainingMs,
+    plannedDurationMs: state.plannedDurationMs,
+  };
 }
+
+export { STATUS_IDLE, STATUS_RUNNING, STATUS_PAUSED, STATUS_COMPLETED };

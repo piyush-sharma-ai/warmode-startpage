@@ -46,8 +46,8 @@ function handleKeydown(e) {
       KeyA: cycleAudio,
       KeyB: toggleBreathing,
       KeyT: cycleTheme,
-      KeyD: toggleDarkMode,
-      KeyE: toggleEditMode,
+      KeyL: toggleDarkMode,       // Alt+L (Alt+D conflicts with browser address bar on Windows)
+      KeyG: toggleEditMode,       // Alt+G (Alt+E conflicts with browser Edit menu on Windows)
       KeyK: toggleShortcutsModal,
     };
     const handler = handlers[e.code];

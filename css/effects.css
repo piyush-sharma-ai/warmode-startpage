@@ -94,17 +94,7 @@
     color: var(--color-text-primary);
   }
 
-  /* Thin, theme-tinted scrollbars instead of the heavy default. */
-  #todo-list,
-  #habit-list,
-  #snippet-list,
-  #bookmarks ul,
-  #gmail-list,
-  #cheat-overlay,
-  #omni-suggestions {
-    scrollbar-width: thin;
-    scrollbar-color: var(--color-border-hover) transparent;
-  }
+  /* Keep custom ::-webkit-scrollbar active in Chromium/Brave for lists. */
 
   /* =========================================================
      LIGHT MODE (Dark Mode toggle off)
@@ -180,26 +170,33 @@
     50% { opacity: 0.9; transform: scale(1.06); }
   }
 
-  /* Breathing guide active: make the reactor visibly inhale/exhale. */
+  /* Breathing guide active: animate the reactor emblem gently without
+     overflowing into adjacent text, and pulse #breathe-anchor via glow
+     rather than transform: scale() so it never overlaps #hero, #search,
+     or #notes-widget. */
   #breathe-anchor.active ~ * .cyber-zen-svg,
   body.breathing .cyber-zen-svg {
     animation: zenBreathe 16s ease-in-out infinite;
   }
 
   #breathe-anchor {
-    transition: transform var(--transition-normal) ease, color var(--transition-normal) ease,
-      background-color var(--transition-normal) ease, border-color var(--transition-normal) ease;
+    transition: color var(--transition-normal) ease,
+      background-color var(--transition-normal) ease,
+      border-color var(--transition-normal) ease,
+      box-shadow var(--transition-slow) ease;
   }
 
   #breathe-anchor.active {
-    transform: scale(var(--breathe-scale, 1));
+    transform: none;
+    margin-bottom: var(--spacing-3);
+    box-shadow: 0 0 18px color-mix(in srgb, var(--color-success) 22%, transparent);
   }
 
   @keyframes zenBreathe {
-    0%, 100% { transform: scale(0.94); }
-    25% { transform: scale(1.1); }
-    50% { transform: scale(1.1); }
-    75% { transform: scale(0.94); }
+    0%, 100% { transform: scale(0.95); }
+    25% { transform: scale(1.06); }
+    50% { transform: scale(1.06); }
+    75% { transform: scale(0.95); }
   }
 
   /* =========================================================

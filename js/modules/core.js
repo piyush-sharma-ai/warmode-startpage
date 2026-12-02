@@ -26,8 +26,41 @@ export function normalizeUrl(raw) {
 
 export const FALLBACK_ICON = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%233fd9e8' stroke-width='2'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M3.6 9h16.8M3.6 15h16.8M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18'/%3E%3C/svg%3E";
 
+/**
+ * Build a local letter-icon data URI for a domain's initial, so no external
+ * favicon request is needed. Escapes the initial so it is safe inside SVG.
+ */
+export function letterIcon(domain) {
+  const initial = String(domain ?? '')
+    .trim()
+    .charAt(0)
+    .toUpperCase() || '?';
+  const safe = escapeHTML(initial);
+  const svg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><rect width='24' height='24' fill='%23161B22' stroke='%2330363D' stroke-width='1'/><text x='12' y='16' font-family='monospace' font-size='13' font-weight='600' fill='%23E6EDF3' text-anchor='middle'>${safe}</text></svg>`;
+  return 'data:image/svg+xml;utf8,' + encodeURIComponent(svg);
+}
+
 export function safeHostname(url) {
   try { return new URL(normalizeUrl(url)).hostname; } catch { return 'example.com'; }
+}
+
+export function isSafeUrl(raw) {
+  return normalizeUrl(String(raw ?? '')) !== '#';
+}
+
+/**
+ * Expand `{{varName}}` template placeholders using a plain key->value map.
+ * Undefined variables are left untouched; values are never executed as code.
+ */
+export function expandVars(text, varsMap) {
+  const str = String(text ?? '');
+  if (!varsMap || typeof varsMap !== 'object') return str;
+  return str.replace(/\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g, (match, name) => {
+    if (Object.prototype.hasOwnProperty.call(varsMap, name) && varsMap[name] !== undefined && varsMap[name] !== null) {
+      return String(varsMap[name]);
+    }
+    return match;
+  });
 }
 
 export function safeLoadJSON(key, fallback) {

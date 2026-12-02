@@ -4,8 +4,8 @@
 
 import { store, restoreDefaultSites } from './modules/storage.js';
 
-import { initDock, openDockModal, closeDockModal, saveDockSite } from './modules/dock.js';
-import { initBookmarks, openSiteModal, closeSiteModal, saveNewSite } from './modules/bookmarks.js';
+import { initDock, openDockModal, closeDockModal, saveDockSite, renderDock } from './modules/dock.js';
+import { initBookmarks, openSiteModal, closeSiteModal, saveNewSite, renderBookmarks } from './modules/bookmarks.js';
 import { initGmail, openGmailModal, closeGmailModal, saveGmailAccount, closeGmailMenu, toggleGmailMenu } from './modules/gmail.js';
 import {
   initTools, openToolModal, closeToolModal, saveCustomTool,
@@ -15,14 +15,17 @@ import { initWidget, initWidgetEvents, switchWidgetTab, clearDoneTodos, addTodo,
 import { initSearch, handleSearch } from './modules/search.js';
 import { initTimer, startCustomPomodoro, togglePomodoro, resetStatus } from './modules/timer.js';
 import { initAudio, cycleAudio } from './modules/audio.js';
-import {
-  initScratchpad, toggleScratchpad, downloadScratchpad,
-  exportAllData, triggerImportData, importAllData, renderPomoChart,
-} from './modules/scratchpad.js';
-import { initTheme, cycleTheme, toggleDarkMode, THEMES, getThemeIndex, getActiveTheme } from './modules/theme.js';
+import { initScratchpad, toggleScratchpad, downloadScratchpad, renderPomoChart } from './modules/scratchpad.js';
+import { exportAllData, triggerImportData, importAllData } from './modules/backup.js';
 import { initHero, saveHeroText } from './modules/hero.js';
+import {
+  initTheme, cycleTheme, toggleDarkMode, getActiveTheme,
+  cycleFaviconMode, initFaviconUI,
+  cycleLinkOpenMode, initLinkUI,
+} from './modules/theme.js';
 import { initEditMode, toggleEditMode } from './modules/edit.js';
 import { initKeyboard } from './modules/keyboard.js';
+import { initTaskbar } from './modules/taskbar.js';
 import { toggleShortcutsModal, closeShortcutsModal } from './modules/shortcuts.js';
 import { toggleZenMode, initZen } from './modules/zen.js';
 import { toggleBreathing } from './modules/breathing.js';
@@ -51,10 +54,30 @@ const GLOBAL_HANDLERS = {
   switchWidgetTab, clearDoneTodos, addTodo, addHabit, addSnippet,
   // Timer
   startCustomPomodoro, togglePomodoro, resetStatus,
-  // Audio / scratchpad / theme
+  // Audio / scratchpad / backup
   cycleAudio, toggleScratchpad, downloadScratchpad,
   exportAllData, triggerImportData, importAllData,
-  cycleTheme,
+  // Appearance
+  cycleTheme, toggleDarkMode,
+  // Favicon privacy mode: cycle + re-render bookmarks & dock so icons update.
+  cycleFaviconModeHandler: () => {
+    const mode = cycleFaviconMode();
+    renderBookmarks();
+    renderDock();
+    const msg = mode === 'google'
+      ? 'Favicons: Google (sends bookmarked domains to google.com)'
+      : mode === 'letter'
+        ? 'Favicons: Local Letter Icons (offline)'
+        : 'Favicons: Off (offline)';
+    showToast(msg);
+  },
+  // Link opening preference: current tab vs new tab (+ re-render links).
+  cycleLinkOpenModeHandler: () => {
+    const mode = cycleLinkOpenMode();
+    renderBookmarks();
+    renderDock();
+    showToast(mode === 'newtab' ? 'Links: Open in New Tab' : 'Links: Open in Current Tab');
+  },
   // Hero / edit / zen / breathing
   saveHeroText, toggleEditMode, toggleZenMode, toggleBreathing,
   // Shortcuts modal
@@ -63,8 +86,6 @@ const GLOBAL_HANDLERS = {
   setFocus, clearFocus, renderFocus,
   // Toasts + reset
   showToast, restoreDefaultSites,
-  // Appearance
-  cycleTheme, toggleDarkMode,
 };
 
 Object.entries(GLOBAL_HANDLERS).forEach(([name, fn]) => {
@@ -74,38 +95,64 @@ Object.entries(GLOBAL_HANDLERS).forEach(([name, fn]) => {
 // Expose store for debugging / power users.
 window.store = store;
 
+let initialized = false;
+
 function updateKeyboardHints() {
+  const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || '');
+  const prefix = isMac ? '⌥' : 'Alt+';
   document.querySelectorAll('kbd[data-k]').forEach(k => {
-    k.textContent = '⌥' + k.dataset.k;
+    k.textContent = prefix + k.dataset.k;
   });
 }
 
 function init() {
-  initTheme();
-  initHero();
-  initEditMode();
-  initDock();
-  initBookmarks();
-  initGmail();
-  initTools();
-  initWidget();
-  initWidgetEvents();
-  initSearch();
-  initTimer();
-  initAudio();
-  initScratchpad();
-  initKeyboard();
-  initZen();
+  if (initialized) return;
+  initialized = true;
 
-  renderFocus();
-  renderPomoChart();
-  updateKeyboardHints();
+  const steps = [
+    ['theme', initTheme],
+    ['favicon', initFaviconUI],
+    ['link', initLinkUI],
+    ['hero', initHero],
+    ['edit', initEditMode],
+    ['dock', initDock],
+    ['bookmarks', initBookmarks],
+    ['gmail', initGmail],
+    ['tools', initTools],
+    ['widget', initWidget],
+    ['widgetEvents', initWidgetEvents],
+    ['search', initSearch],
+    ['timer', initTimer],
+    ['audio', initAudio],
+    ['scratchpad', initScratchpad],
+    ['keyboard', initKeyboard],
+    ['taskbar', initTaskbar],
+    ['zen', initZen],
+  ];
 
-  // initTheme() already painted the correct label; re-assert it in case the
-  // badge element was not present during that call.
-  const themeNameEl = document.getElementById('theme-name');
-  const activeTheme = getActiveTheme();
-  if (themeNameEl && activeTheme) themeNameEl.textContent = activeTheme.name;
+  const failed = [];
+  for (const [name, fn] of steps) {
+    try {
+      fn();
+    } catch (e) {
+      console.error(`Warmode: initialization failed — ${name}`, e);
+      failed.push(name);
+    }
+  }
+
+  try { renderFocus(); } catch (e) { console.error('Warmode: renderFocus failed', e); }
+  try { renderPomoChart(); } catch (e) { console.error('Warmode: renderPomoChart failed', e); }
+  try { updateKeyboardHints(); } catch (e) { console.error('Warmode: updateKeyboardHints failed', e); }
+
+  try {
+    const themeNameEl = document.getElementById('theme-name');
+    const activeTheme = getActiveTheme();
+    if (themeNameEl && activeTheme) themeNameEl.textContent = activeTheme.name;
+  } catch (e) { console.error('Warmode: theme label re-assert failed', e); }
+
+  if (failed.length) {
+    showToast(`⚠ Some modules failed to initialize: ${failed.join(', ')}`);
+  }
 }
 
 if (document.readyState === 'loading') {

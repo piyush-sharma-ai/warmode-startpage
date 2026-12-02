@@ -29,8 +29,8 @@ BOOTSTRAP_LIGHT_ID = "daylight"
 # a lazy factory so circular imports still resolve.
 ORDER = [
     "core", "storage", "overlay", "shortcuts", "zen", "breathing", "hero",
-    "focus", "audio", "theme", "backup", "scratchpad", "widget", "dock",
-    "bookmarks", "gmail", "tools", "timer", "search", "edit", "keyboard",
+    "focus", "audio", "theme", "backup", "scratchpad", "modal", "widget", "dock",
+    "bookmarks", "gmail", "tools", "timer", "search", "edit", "keyboard", "taskbar",
 ]
 
 IMPORT_RE = re.compile(r"import\s+[\s\S]*?from\s+['\"][^'\"]+['\"];?")
@@ -170,8 +170,8 @@ def check_theme_consistency():
     # index.html must apply the saved palette before paint, and the default
     # markup theme must be one of the registered ids.
     html = open(INDEX_HTML, encoding="utf-8").read()
-    if "traichu_theme_id" not in html:
-        problems.append("index.html: missing pre-paint theme bootstrap (traichu_theme_id)")
+    if "warmode_theme_id" not in html:
+        problems.append("index.html: missing pre-paint theme bootstrap (warmode_theme_id)")
     m = re.search(r"<html[^>]*data-theme='([^']+)'", html) or re.search(r'<html[^>]*data-theme="([^"]+)"', html)
     if m and m.group(1) not in js_ids:
         problems.append(f"index.html: default data-theme='{m.group(1)}' is not a registered theme")

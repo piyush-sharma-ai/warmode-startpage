@@ -4,6 +4,7 @@
 
 import { store } from './storage.js';
 import { escapeHTML, showToast, createElement, normalizeUrl } from './core.js';
+import { prepareModal, restoreModal, focusFirst } from './modal.js';
 import { closeCheatOverlay, closeOmniSuggestions } from './overlay.js';
 
 export function initGmail() {
@@ -84,6 +85,8 @@ export function renderGmails() {
 }
 
 export function openGmailModal(editIdx = null) {
+  const modal = document.getElementById('gmail-modal');
+  if (modal) prepareModal('gmail-modal');
   const idxInput = document.getElementById('gmail-edit-idx');
   const nameInput = document.getElementById('gmail-name-input');
   const emailInput = document.getElementById('gmail-email-input');
@@ -108,13 +111,19 @@ export function openGmailModal(editIdx = null) {
     urlInput.value = '';
     if (titleEl) titleEl.textContent = 'ADD EMAIL ACCOUNT';
   }
-  document.getElementById('gmail-modal').classList.add('show');
+  if (modal) {
+    modal.classList.add('show');
+    focusFirst('gmail-modal');
+  }
   nameInput.focus();
 }
 
 export function closeGmailModal() {
   const modal = document.getElementById('gmail-modal');
-  if (modal) modal.classList.remove('show');
+  if (modal) {
+    modal.classList.remove('show');
+    restoreModal('gmail-modal');
+  }
 }
 
 export function saveGmailAccount() {

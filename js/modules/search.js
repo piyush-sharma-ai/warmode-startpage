@@ -3,7 +3,8 @@
  */
 
 import { store, restoreDefaultSites } from './storage.js';
-import { escapeHTML, showToast, copyText } from './core.js';
+import { escapeHTML, showToast, copyText, isSafeUrl, expandVars } from './core.js';
+import { openLink } from './theme.js';
 import { showOverlay, closeCheatOverlay } from './overlay.js';
 import { startCustomPomodoro } from './timer.js';
 import { setFocus } from './focus.js';
@@ -59,7 +60,48 @@ function getAllSearchableItems() {
   Object.keys(cheatSheets).forEach(k => {
     items.push({ type: 'CHEAT', name: `cheat ${k}`, cmd: `cheat ${k}` });
   });
+  COMMANDS.forEach(c => {
+    const usage = c.args.length ? `${c.name} ${c.args.join(' ')}` : c.name;
+    items.push({ type: 'CMD', name: usage, desc: c.help, cmd: c.args.length ? `${c.name} ` : c.name, fillOnly: c.args.length > 0 });
+  });
   return items;
+}
+
+export const COMMANDS = [
+  { name: 'help', aliases: ['?'], args: [], help: 'Open shortcuts & command reference' },
+  { name: 'reset', args: [], help: 'Restore default sites, emails, dock & tools' },
+  { name: 'set', args: ['<var>', '<value>'], help: 'Set a dynamic variable ({{var}})' },
+  { name: 'unset', args: ['<var>'], help: 'Delete a dynamic variable' },
+  { name: 'vars', args: [], help: 'List all active dynamic variables' },
+  { name: 'add', args: ['<task>', '[!h|!m|!l]'], help: 'Add a todo task' },
+  { name: 'focus', args: ['<mission>'], help: 'Set primary focus goal' },
+  { name: 'pomo', args: ['[minutes]'], help: 'Start a Pomodoro timer' },
+  { name: 'break', args: ['[minutes]'], help: 'Start a break timer' },
+  { name: 'cheat', args: ['<name>'], help: 'Open a built-in or custom cheat-sheet' },
+  { name: 'b64', args: ['<text>'], help: 'Base64 encode/decode' },
+  { name: 'url', args: ['<text>'], help: 'URL encode/decode' },
+  { name: 'hash', args: ['<text>'], help: 'Compute SHA-256 & SHA-1 hashes' },
+  { name: 'jwt', args: ['<token>'], help: 'Decode JWT header & payload' },
+  { name: 'uuid', args: [], help: 'Generate & copy UUID v4' },
+  { name: 'pass', args: ['[len]'], help: 'Generate & copy secure password' },
+  { name: 'epoch', args: ['[ts]'], help: 'Current Unix epoch or convert timestamp' },
+  { name: 'hex', args: ['<val>'], help: 'Base converter or ASCII to hex' },
+  { name: 'cidr', args: ['<ip/mask>'], help: 'Subnet / CIDR calculator' },
+  { name: 'port', args: ['<port>'], help: 'Look up common TCP/UDP port' },
+  { name: 'ip', args: [], help: 'Fetch public IP via api.ipify.org' },
+];
+
+export function parseSearchInput(rawInput) {
+  const raw = String(rawInput ?? '');
+  const leadingTrimmed = raw.replace(/^\s+/, '');
+  const firstSpace = leadingTrimmed.search(/\s/);
+  if (firstSpace === -1) {
+    return { raw, trimmed: leadingTrimmed.trim(), prefix: leadingTrimmed.toLowerCase(), query: '', rawArgs: '' };
+  }
+  const prefix = leadingTrimmed.slice(0, firstSpace).toLowerCase();
+  const afterPrefix = leadingTrimmed.slice(firstSpace).replace(/^\s+/, '');
+  const query = afterPrefix.trim().split(/\s+/).filter(Boolean).join(' ');
+  return { raw, trimmed: leadingTrimmed.trim(), prefix, query, rawArgs: afterPrefix };
 }
 
 function renderOmniSuggestions(inputVal) {
@@ -97,7 +139,7 @@ function renderOmniSuggestions(inputVal) {
     `;
     div.addEventListener('mousedown', (e) => {
       e.preventDefault();
-      executeOmniItem(idx);
+      executeOmniItem(idx, e);
     });
     box.appendChild(div);
   });
@@ -146,16 +188,23 @@ function handleOmniKeydown(e) {
   }
 }
 
-function executeOmniItem(idx) {
+function executeOmniItem(idx, event) {
   const item = currentOmniItems[idx];
   if (!item) return;
   closeOmniSuggestions();
   if (item.url) {
-    window.location.href = item.url;
+    if (!isSafeUrl(item.url)) {
+      showToast('Unsafe URL blocked');
+      return;
+    }
+    openLink(item.url, event);
   } else if (item.cmd) {
     const q = document.getElementById('q');
-    if (q) q.value = item.cmd;
-    handleSearch(new Event('submit'));
+    if (q) {
+      q.value = item.cmd;
+      q.focus();
+    }
+    if (!item.fillOnly) handleSearch(new Event('submit'));
   }
 }
 
@@ -164,12 +213,14 @@ export function handleSearch(e) {
   const inputElem = document.getElementById('q');
   if (!inputElem) return;
 
-  const input = String(inputElem.value || '').trim();
+  const parsed = parseSearchInput(inputElem.value);
+  const input = parsed.trimmed;
   if (!input) return;
 
-  const parts = input.split(/\s+/);
-  const prefix = parts[0].toLowerCase();
-  const query = parts.slice(1).join(' ');
+  const vars = store.get('VARS') || {};
+  const prefix = parsed.prefix;
+  const query = (prefix === 'set' || prefix === 'unset') ? parsed.query : expandVars(parsed.query, vars);
+  const rawArgs = (prefix === 'set' || prefix === 'unset') ? parsed.rawArgs : expandVars(parsed.rawArgs, vars);
 
   const clearInput = () => {
     inputElem.value = '';
@@ -178,8 +229,39 @@ export function handleSearch(e) {
 
   if (prefix === 'help' || prefix === '?') { toggleShortcutsModal(); return; }
   if (prefix === 'reset') { restoreDefaultSites(); clearInput(); return; }
-  if (prefix === 'add' && query) {
-    const { text, prio } = parsePriority(query);
+  if (prefix === 'set') {
+    const m = rawArgs.match(/^([a-zA-Z0-9_.-]+)\s+([\s\S]+)$/);
+    if (!m) {
+      showOverlay('VARIABLES USAGE', 'Usage: set <name> <value>\nExample: set ip 10.10.14.2\nThen use {{ip}} in cheat-sheets, snippets, or commands.');
+      return;
+    }
+    const nextVars = store.get('VARS') || {};
+    nextVars[m[1]] = m[2];
+    store.set('VARS', nextVars);
+    clearInput();
+    showToast(`Variable set: {{${m[1]}}} = ${m[2]}`);
+    return;
+  }
+  if (prefix === 'unset') {
+    const name = query.trim();
+    const nextVars = store.get('VARS') || {};
+    if (!name || !Object.prototype.hasOwnProperty.call(nextVars, name)) {
+      showToast(name ? `Variable not found: ${name}` : 'Usage: unset <name>');
+      return;
+    }
+    delete nextVars[name];
+    store.set('VARS', nextVars);
+    clearInput();
+    showToast(`Variable removed: {{${name}}}`);
+    return;
+  }
+  if (prefix === 'vars') {
+    const entries = Object.entries(vars);
+    showOverlay('ENGAGEMENT VARIABLES', entries.length ? entries.map(([k, v]) => `{{${k}}} = ${v}`).join('\n') : 'No variables defined. Set one with: set ip 10.10.14.2');
+    return;
+  }
+  if (prefix === 'add' && rawArgs) {
+    const { text, prio } = parsePriority(rawArgs);
     const todos = store.get('TODOS');
     todos.push({ text, prio, done: false });
     store.set('TODOS', todos);
@@ -187,8 +269,8 @@ export function handleSearch(e) {
     showToast("Task Added");
     return;
   }
-  if (prefix === 'focus' && query) {
-    setFocus(query);
+  if (prefix === 'focus' && rawArgs) {
+    setFocus(rawArgs);
     clearInput();
     return;
   }
@@ -210,37 +292,37 @@ export function handleSearch(e) {
     const sheetKey = query.toLowerCase().trim();
     const cheatSheets = store.get('CHEATS') || {};
     if (sheetKey && cheatSheets[sheetKey]) {
-      showOverlay(`CHEAT-SHEET // ${sheetKey.toUpperCase()}`, cheatSheets[sheetKey], sheetKey);
+      showOverlay(`CHEAT-SHEET // ${sheetKey.toUpperCase()}`, expandVars(cheatSheets[sheetKey], vars), sheetKey);
     } else {
       const available = Object.keys(cheatSheets).join(', ') || '(none yet)';
       showOverlay(
         "AVAILABLE CHEAT-SHEETS",
-        `Type: cheat <name> (or add one with '+ Tool / Cheat' in Edit Mode ⌥E)\n\nAvailable: ${available}`,
+        `Type: cheat <name> (or add one with '+ Tool / Cheat' in Edit Mode ⌥G)\n\nAvailable: ${available}`,
         null
       );
     }
     closeOmniSuggestions();
     return;
   }
-  if (prefix === 'b64' && query) {
-    let out = `Encoded: ${btoa(unescape(encodeURIComponent(query)))}`;
-    try { out += `\nDecoded: ${decodeURIComponent(escape(atob(query)))}`; } catch (err) { out += `\nDecoded: (invalid base64)`; }
+  if (prefix === 'b64' && rawArgs) {
+    let out = `Encoded: ${btoa(unescape(encodeURIComponent(rawArgs)))}`;
+    try { out += `\nDecoded: ${decodeURIComponent(escape(atob(rawArgs)))}`; } catch (err) { out += `\nDecoded: (invalid base64)`; }
     showOverlay("BASE64 CODEC", out);
     return;
   }
-  if (prefix === 'url' && query) {
-    let out = `Encoded: ${encodeURIComponent(query)}`;
-    try { out += `\nDecoded: ${decodeURIComponent(query)}`; } catch (err) { out += `\nDecoded: (invalid escape sequence)`; }
+  if (prefix === 'url' && rawArgs) {
+    let out = `Encoded: ${encodeURIComponent(rawArgs)}`;
+    try { out += `\nDecoded: ${decodeURIComponent(rawArgs)}`; } catch (err) { out += `\nDecoded: (invalid escape sequence)`; }
     showOverlay("URL CODEC", out);
     return;
   }
-  if (prefix === 'hash' && query) {
-    computeHashes(query);
+  if (prefix === 'hash' && rawArgs) {
+    computeHashes(rawArgs);
     return;
   }
-  if (prefix === 'jwt' && query) {
+  if (prefix === 'jwt' && rawArgs) {
     try {
-      const segs = query.split('.');
+      const segs = rawArgs.split('.');
       if (segs.length < 2) throw new Error('not a JWT');
       const decode = (s) => {
         const b64 = s.replace(/-/g, '+').replace(/_/g, '/');
@@ -300,18 +382,18 @@ export function handleSearch(e) {
     }
     return;
   }
-  if (prefix === 'hex' && query) {
-    const num = Number(query);
-    if (Number.isFinite(num) && query.trim() !== '') {
+  if (prefix === 'hex' && rawArgs) {
+    const num = Number(rawArgs);
+    if (Number.isFinite(num) && rawArgs.trim() !== '') {
       showOverlay("NUMBER BASE CONVERTER", `Decimal: ${num}\nHex:     0x${num.toString(16).toUpperCase()}\nBinary:  0b${num.toString(2)}\nOctal:   0o${num.toString(8)}`);
     } else {
-      const hexStr = Array.from(query).map(c => c.charCodeAt(0).toString(16).padStart(2, '0')).join(' ');
+      const hexStr = Array.from(rawArgs).map(c => c.charCodeAt(0).toString(16).padStart(2, '0')).join(' ');
       showOverlay("ASCII TO HEX", hexStr);
     }
     return;
   }
-  if (prefix === 'cidr' && query) {
-    showOverlay("SUBNET / CIDR CALCULATOR", calculateCidr(query));
+  if (prefix === 'cidr' && rawArgs) {
+    showOverlay("SUBNET / CIDR CALCULATOR", calculateCidr(rawArgs));
     return;
   }
   if (prefix === 'rev') {
@@ -375,14 +457,14 @@ export function handleSearch(e) {
   }
 
   inputElem.value = '';
-  window.location.href = targetUrl;
+  openLink(targetUrl, undefined);
 }
 
 /**
  * Safely evaluate a numeric arithmetic expression without eval/Function.
  * Returns null when the input is not a pure arithmetic expression.
  */
-function evaluateExpression(input) {
+export function evaluateExpression(input) {
   const expr = input.replace(/\^/g, '**');
   if (!/^[\d\s+\-*/().%*]+$/.test(expr)) return null;
   if (!/[+\-*/%]/.test(expr)) return null;
@@ -448,7 +530,7 @@ function evaluateExpression(input) {
 }
 
 
-function calculateCidr(cidrStr) {
+export function calculateCidr(cidrStr) {
   const match = cidrStr.trim().match(/^(\d{1,3}(?:\.\d{1,3}){3})\/(\d{1,2})$/);
   if (!match) return "Usage: cidr <ip>/<mask> (e.g., cidr 192.168.1.0/24)";
   const ipParts = match[1].split('.').map(Number);
@@ -489,7 +571,7 @@ function calculateCidr(cidrStr) {
   ].join('\n');
 }
 
-function generateRevShells(ip = "10.10.14.2", port = "4444") {
+export function generateRevShells(ip = "10.10.14.2", port = "4444") {
   const safeIp = /^[0-9a-fA-F:.]{1,45}$/.test(ip) ? ip : '10.10.14.2';
   const safePort = /^\d{1,5}$/.test(port) ? port : '4444';
   return `REVERSE SHELL PAYLOADS (${safeIp}:${safePort}):

@@ -35,7 +35,7 @@ export function toggleEditMode() {
     if (btn) {
       btn.classList.add('active');
       btn.innerHTML = '💾';
-      btn.title = 'Save Changes (⌥E)';
+      btn.title = 'Save Changes (⌥G)';
     }
     EDITABLE_IDS.forEach(id => {
       const el = document.getElementById(id);
@@ -46,7 +46,7 @@ export function toggleEditMode() {
     if (btn) {
       btn.classList.remove('active');
       btn.innerHTML = '✏️';
-      btn.title = 'Enter Edit Mode (⌥E)';
+      btn.title = 'Enter Edit Mode (⌥G)';
     }
     EDITABLE_IDS.forEach(id => {
       const el = document.getElementById(id);

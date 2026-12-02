@@ -1,51 +1,88 @@
 /**
  * Storage Module - Centralized data persistence
+ *
+ * Branding: all Warmode-owned localStorage keys use the `warmode_` prefix.
+ * Legacy `traichu_` keys (from before the rebrand) are read as a fallback and
+ * forward-ported to their `warmode_` equivalent the first time they are read.
+ * Existing warmode data is never overwritten by legacy data, so returning
+ * users keep all of their saved information across the rebrand.
  */
 
 import { safeLoadJSON, safeSaveJSON } from './core.js';
 
+const LEGACY_PREFIX = 'traichu_';
+const PREFIX = 'warmode_';
+
 const STORAGE_KEYS = {
-  DOCK: 'traichu_dock',
-  BOOKMARKS: 'traichu_bookmarks',
-  GMAILS: 'traichu_gmails',
-  CHEATS: 'traichu_cheats',
-  QUICK_TOOLS: 'traichu_quick_tools',
-  TODOS: 'traichu_todos',
-  HABITS: 'traichu_habits',
-  SNIPPETS: 'traichu_snippets',
-  THEME: 'traichu_theme',
-  HERO_GREET: 'traichu_hero_greet',
-  HERO_SUB: 'traichu_hero_sub',
-  PROMPT_USER: 'traichu_prompt_user',
-  PROMPT_PATH: 'traichu_prompt_path',
-  PROMPT_HASH: 'traichu_prompt_hash',
-  SCRATCHPAD: 'traichu_scratchpad',
-  FOCUS: 'traichu_focus',
-  HABIT_DATE: 'traichu_habit_date',
-  STREAK: 'traichu_streak',
-  AUDIO_MODE: 'traichu_audio_mode',
+  DOCK: 'warmode_dock',
+  BOOKMARKS: 'warmode_bookmarks',
+  GMAILS: 'warmode_gmails',
+  CHEATS: 'warmode_cheats',
+  QUICK_TOOLS: 'warmode_quick_tools',
+  TODOS: 'warmode_todos',
+  HABITS: 'warmode_habits',
+  SNIPPETS: 'warmode_snippets',
+  THEME: 'warmode_theme',
+  HERO_GREET: 'warmode_hero_greet',
+  HERO_SUB: 'warmode_hero_sub',
+  PROMPT_USER: 'warmode_prompt_user',
+  PROMPT_PATH: 'warmode_prompt_path',
+  PROMPT_HASH: 'warmode_prompt_hash',
+  SCRATCHPAD: 'warmode_scratchpad',
+  FOCUS: 'warmode_focus',
+  HABIT_DATE: 'warmode_habit_date',
+  STREAK: 'warmode_streak',
+  AUDIO_MODE: 'warmode_audio_mode',
+  POMO_STATE: 'warmode_pomo_state',
+  FOCUS_LEDGER: 'warmode_focus_ledger',
+  HABIT_LOG: 'warmode_habit_log',
+  TASKBAR_VIS: 'warmode_taskbar_vis',
+  FAVICON_MODE: 'warmode_favicon_mode',
+  LINK_OPEN_MODE: 'warmode_link_mode',
+  VARS: 'warmode_vars',
 };
+
+/** Convert a `warmode_*` storage key to its legacy `traichu_*` equivalent. */
+export function legacyKeyFor(storageKey) {
+  if (typeof storageKey !== 'string' || !storageKey.startsWith(PREFIX)) return null;
+  return LEGACY_PREFIX + storageKey.slice(PREFIX.length);
+}
+
+/**
+ * Read a value from localStorage, forward-porting from the legacy `traichu_*`
+ * key when the `warmode_*` key is absent. Never overwrites existing warmode
+ * data. Returns the raw string (or null).
+ */
+export function readWithLegacy(storageKey) {
+  let value = localStorage.getItem(storageKey);
+  if (value === null) {
+    const legacy = legacyKeyFor(storageKey);
+    if (legacy) {
+      value = localStorage.getItem(legacy);
+      if (value !== null) {
+        try { localStorage.setItem(storageKey, value); } catch (e) { /* best effort */ }
+      }
+    }
+  }
+  return value;
+}
 
 const DEFAULTS = {
   DOCK: [
-    { name: "Test App 1", url: "https://test.com", color: "var(--color-primary)" },
-    { name: "Example Dev", url: "https://example.com", color: "var(--color-warning)" },
     { name: "GitHub", url: "https://github.com", color: "var(--color-success)" },
-    { name: "MDN Docs", url: "https://developer.mozilla.org", color: "var(--color-primary)" }
+    { name: "MDN Web Docs", url: "https://developer.mozilla.org", color: "var(--color-primary)" },
+    { name: "Stack Overflow", url: "https://stackoverflow.com", color: "var(--color-warning)" },
+    { name: "DevDocs", url: "https://devdocs.io", color: "var(--color-primary)" }
   ],
   BOOKMARKS: [
-    { title: "// DEV_&_CODE", links: [{ name: "Test Site", url: "https://test.com" }, { name: "Example Portal", url: "https://example.com" }, { name: "GitHub", url: "https://github.com" }, { name: "StackOverflow", url: "https://stackoverflow.com" }] },
-    { title: "// CYBERSEC", links: [{ name: "Sec Lab Test", url: "https://test.com/lab" }, { name: "OWASP", url: "https://owasp.org" }, { name: "PortSwigger", url: "https://portswigger.net" }, { name: "Shodan", url: "https://www.shodan.io" }] },
-    { title: "// DOCS_&_TOOLS", links: [{ name: "Docs Test", url: "https://test.com/docs" }, { name: "MDN Web Docs", url: "https://developer.mozilla.org" }, { name: "DevDocs", url: "https://devdocs.io" }, { name: "CyberChef", url: "https://gchq.github.io/CyberChef/" }] },
-    { title: "// AI_&_MEDIA", links: [{ name: "AI Sandbox", url: "https://test.com/ai" }, { name: "ChatGPT", url: "https://chatgpt.com" }, { name: "Claude AI", url: "https://claude.ai" }, { name: "YouTube", url: "https://www.youtube.com" }] }
+    { title: "// DEV & CODE", links: [{ name: "GitHub", url: "https://github.com" }, { name: "MDN Web Docs", url: "https://developer.mozilla.org" }, { name: "Stack Overflow", url: "https://stackoverflow.com" }, { name: "DevDocs", url: "https://devdocs.io" }] },
+    { title: "// CYBERSEC", links: [{ name: "OWASP", url: "https://owasp.org" }, { name: "PortSwigger", url: "https://portswigger.net" }, { name: "Shodan", url: "https://www.shodan.io" }, { name: "CVE / NVD", url: "https://nvd.nist.gov" }] },
+    { title: "// DOCS & TOOLS", links: [{ name: "CyberChef", url: "https://gchq.github.io/CyberChef/" }, { name: "Google Dorks", url: "https://www.google.com" }, { name: "TryHackMe", url: "https://tryhackme.com" }, { name: "Hack The Box", url: "https://www.hackthebox.com" }] },
+    { title: "// AI & MEDIA", links: [{ name: "ChatGPT", url: "https://chatgpt.com" }, { name: "Claude AI", url: "https://claude.ai" }, { name: "Perplexity", url: "https://www.perplexity.ai" }, { name: "YouTube", url: "https://www.youtube.com" }] }
   ],
-  GMAILS: [
-    { name: "Primary Account", email: "user1@test.com", color: "#00897b", url: "" },
-    { name: "Work Mailbox", email: "work@test.com", color: "#3949ab", url: "" },
-    { name: "Security Lab", email: "admin@example.com", color: "#8e24aa", url: "" }
-  ],
+  GMAILS: [],
   CHEATS: {
-    "dorks": "GOOGLE DORKS CHEAT-SHEET:\n• site:test.com -> Limit search to a site\n• intitle:\"index of\" -> Find open directories\n• filetype:pdf / ext:sql -> Find specific extensions\n• inurl:admin / inurl:login -> Find admin panels\n• cache:test.com -> View Google's cached version\n• intext:\"password\" ext:env -> Find exposed .env files",
+    "dorks": "GOOGLE DORKS CHEAT-SHEET:\n• site:example.com -> Limit search to a site\n• intitle:\"index of\" -> Find open directories\n• filetype:pdf / ext:sql -> Find specific extensions\n• inurl:admin / inurl:login -> Find admin panels\n• cache:example.com -> View Google's cached version\n• intext:\"password\" ext:env -> Find exposed .env files",
     "sql": "SQLi & SQL CHEAT-SHEET:\n• ' OR 1=1-- -> Basic auth bypass\n• UNION SELECT null, user()-- -> Enum columns/data\n• SELECT * FROM t WHERE x=1 -> Read rows\n• JOIN t2 ON t.id=t2.id -> Combine tables\n• GROUP BY col HAVING COUNT(*)>1 -> Aggregate\n• ORDER BY col DESC LIMIT 10 -> Top rows",
     "linux": "LINUX / OFFSEC CHEAT-SHEET:\n• sudo -l -> Check sudo privileges\n• find / -perm -4000 2>/dev/null -> Find SUID binaries\n• crontab -l / cat /etc/crontab -> Check cron jobs\n• grep -rnw '/path' -e 'password' -> Search text deeply\n• ss -tulpn / netstat -tulpn -> Active listening ports\n• tar -czvf archive.tar.gz /folder -> Compress",
     "privesc": "LINUX PRIVESC CHECKLIST:\n• uname -a && cat /etc/os-release -> Kernel & OS\n• find / -writable -type d 2>/dev/null -> Writable dirs\n• getcap -r / 2>/dev/null -> File capabilities\n• cat ~/.bash_history -> Historical creds\n• ls -la /etc/passwd /etc/shadow -> File permissions\n• pspy64 -> Monitor processes without root",
@@ -70,18 +107,18 @@ const DEFAULTS = {
   ],
   TODOS: [],
   HABITS: [
-    { text: "Daily Coding / Problem Solving", done: false },
-    { text: "1 Hr Security / Dev Lab", done: false },
-    { text: "Deep Work Block (No Phone)", done: false }
+    { id: 'habit-1', text: "Daily Coding / Problem Solving", done: false },
+    { id: 'habit-2', text: "1 Hr Security / Dev Lab", done: false },
+    { id: 'habit-3', text: "Deep Work Block (No Phone)", done: false }
   ],
   SNIPPETS: [
-    { title: "TTY Shell Upgrade", code: "python3 -c 'import pty;pty.spawn(\"/bin/bash\")'" },
-    { title: "Fast Nmap All Ports", code: "nmap -p- --min-rate 1500 -sC -sV -oN scan.txt " },
-    { title: "Local HTTP Server", code: "python3 -m http.server 8000" }
+    { id: 'snip-1', title: "TTY Shell Upgrade", code: "python3 -c 'import pty;pty.spawn(\"/bin/bash\")'" },
+    { id: 'snip-2', title: "Fast Nmap All Ports", code: "nmap -p- --min-rate 1500 -sC -sV -oN scan.txt {{ip}}" },
+    { id: 'snip-3', title: "Local HTTP Server", code: "python3 -m http.server 8000" }
   ],
   THEME: 0,
-  HERO_GREET: 'Welcome Operator!',
-  HERO_SUB: 'Build things. Stay focused.',
+  HERO_GREET: 'Welcome',
+  HERO_SUB: 'Focused. Productive. Private.',
   PROMPT_USER: 'user@warmode',
   PROMPT_PATH: '~',
   PROMPT_HASH: '$',
@@ -90,6 +127,13 @@ const DEFAULTS = {
   HABIT_DATE: '',
   STREAK: 0,
   AUDIO_MODE: 0,
+  POMO_STATE: { startMs: 0, duration: 0, plannedDurationMs: 0, label: 'POMODORO', status: 'idle', remainingMs: 0 },
+  FOCUS_LEDGER: { sessions: [], totals: { overall: { sessions: 0, minutes: 0 }, daily: {} } },
+  HABIT_LOG: {},
+  TASKBAR_VIS: 'always',
+  FAVICON_MODE: 'off',
+  LINK_OPEN_MODE: 'current',
+  VARS: {},
 };
 
 class Store {
@@ -102,21 +146,33 @@ class Store {
   loadAll() {
     Object.entries(STORAGE_KEYS).forEach(([key, storageKey]) => {
       const defaultValue = DEFAULTS[key];
-      this.data[key] = safeLoadJSON(storageKey, defaultValue);
+      // readWithLegacy forward-ports any legacy traichu_* value into the
+      // warmode_* key on first read, so returning users keep their data.
+      const raw = readWithLegacy(storageKey);
+      this.data[key] = raw === null ? JSON.parse(JSON.stringify(defaultValue)) : safeLoadJSON(storageKey, defaultValue);
     });
   }
 
   get(key) {
-    return this.data[key];
+    return JSON.parse(JSON.stringify(this.data[key]));
   }
 
   set(key, value) {
-    this.data[key] = value;
     const storageKey = STORAGE_KEYS[key];
+    let ok = true;
     if (storageKey) {
-      safeSaveJSON(storageKey, value);
+      ok = safeSaveJSON(storageKey, value);
+      if (!ok) {
+        console.error(`Warmode: failed to persist ${storageKey}`);
+        // Keep memory in sync with what actually persisted; do not apply the
+        // unsaved value so the UI never diverges from localStorage.
+        this.notify(key, this.data[key]);
+        return false;
+      }
     }
+    this.data[key] = value;
     this.notify(key, value);
+    return ok;
   }
 
   subscribe(key, callback) {
@@ -151,9 +207,13 @@ class Store {
 
   importAll(data) {
     Object.entries(data).forEach(([storageKey, value]) => {
-      if (storageKey.startsWith('traichu_')) {
-        localStorage.setItem(storageKey, value);
-      }
+      // Ignore anything that is not a Warmode key, and refuse null/undefined
+      // (and the literal string "null") so a bad export can never write a
+      // corrupt sentinel that would crash collectors on load.
+      if (!storageKey.startsWith(PREFIX)) return;
+      if (value === null || value === undefined) return;
+      if (value === 'null') return;
+      localStorage.setItem(storageKey, value);
     });
     this.loadAll();
     Object.keys(this.data).forEach(key => this.notify(key, this.data[key]));

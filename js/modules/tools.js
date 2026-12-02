@@ -6,6 +6,7 @@ import { store } from './storage.js';
 import { showToast, createElement } from './core.js';
 import { closeCheatOverlay, getActiveCheatKey } from './overlay.js';
 import { handleSearch } from './search.js';
+import { prepareModal, restoreModal } from './modal.js';
 
 let currentToolModalMode = 'cheat';
 let dragToolIdx = null;
@@ -33,7 +34,7 @@ export function renderQuickTools() {
         className: 'q-empty',
         textContent: isEditMode
           ? 'No tools yet — add one with "+ Tool / Cheat".'
-          : 'No instant tools configured. Press ⌥E to add some.',
+          : 'No instant tools configured. Press ⌥G to add some.',
       })
     );
   }
@@ -190,11 +191,16 @@ export function openToolModal(editIdx = null, forceCheatKey = null) {
   }
 
   modal.classList.add('show');
+  prepareModal('tool-modal');
   lblInput.focus();
 }
 
 export function closeToolModal() {
-  document.getElementById('tool-modal').classList.remove('show');
+  const modal = document.getElementById('tool-modal');
+  if (modal) {
+    modal.classList.remove('show');
+    restoreModal('tool-modal');
+  }
 }
 
 export function saveCustomTool() {
