@@ -167,21 +167,21 @@
       /* ---- Banner (hero heading + message) --------------------------- */
       #greeting {
         font-family: var(--font-hero);
-        font-size: clamp(2.1rem, 4.4vw, 3.2rem);
-        letter-spacing: -0.02em;
-        line-height: 1.08;
+        font-size: var(--hero-size, clamp(1.9rem, 3.3vw, 2.6rem));
+        letter-spacing: 0.01em;
+        line-height: 1.05;
       }
 
       #subline {
-        margin-top: var(--spacing-2, 12px);
+        margin-top: var(--spacing-1, 8px);
       }
 
       #subline-text {
         display: block;
         font-family: var(--font-mono);
-        font-size: 0.92rem;
+        font-size: 0.88rem;
         font-weight: 500;
-        line-height: 1.7;
+        line-height: 1.55;
         letter-spacing: 0;
         color: var(--color-text-secondary);
         white-space: pre-line;

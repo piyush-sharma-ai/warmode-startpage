@@ -80,10 +80,10 @@ const DARK_MODE_KEY = 'warmode_dark';
 const FONT_KEY = 'warmode_font';
 
 export const FONT_PRESETS = [
-  { id: 'modern', label: 'Modern Dev',     sample: 'Space Grotesk', desc: 'Space Grotesk + Inter + JetBrains Mono', css: "'Space Grotesk', sans-serif" },
-  { id: 'cyber',  label: 'Cyber Tactical', sample: 'Chakra Petch',  desc: 'Chakra Petch + Inter + JetBrains Mono',  css: "'Chakra Petch', sans-serif" },
-  { id: 'mono',   label: 'Pure Terminal',  sample: 'JetBrains Mono', desc: '100% monospace everywhere',              css: "'JetBrains Mono', monospace" },
-  { id: 'system', label: 'System Offline', sample: 'Native UI',     desc: 'Zero external font requests',            css: "system-ui, -apple-system, sans-serif" },
+  { id: 'modern', label: 'Modern Crisp',   sample: 'Barlow Condensed', desc: 'Barlow Condensed + Inter + JetBrains Mono', css: "'Barlow Condensed', sans-serif" },
+  { id: 'cyber',  label: 'Cyber Tactical', sample: 'Rajdhani',         desc: 'Rajdhani + Inter + JetBrains Mono',         css: "'Rajdhani', sans-serif" },
+  { id: 'mono',   label: 'Pure Terminal',  sample: 'JetBrains Mono',   desc: '100% monospace everywhere',                 css: "'JetBrains Mono', monospace" },
+  { id: 'system', label: 'System Offline', sample: 'Native UI',        desc: 'Zero external font requests',               css: "system-ui, -apple-system, sans-serif" },
 ];
 
 export function getFontPreset() {

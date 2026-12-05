@@ -31,7 +31,7 @@
     --tint-strong: color-mix(in srgb, var(--color-text-primary) 22%, transparent);
     --inset-field: color-mix(in srgb, var(--color-background) 45%, transparent);
 
-    --font-hero: 'Space Grotesk', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;
+    --font-hero: 'Barlow Condensed', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;
     --font-display: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;
     --font-body: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
@@ -99,13 +99,14 @@
 
   /* Selectable typography presets (persisted via data-font on <html>) */
   [data-font='cyber'] {
-    --font-hero: 'Chakra Petch', 'Space Grotesk', 'Inter', sans-serif;
+    --font-hero: 'Rajdhani', 'Barlow Condensed', 'Inter', sans-serif;
   }
 
   [data-font='mono'] {
     --font-hero: var(--font-mono);
     --font-display: var(--font-mono);
     --font-body: var(--font-mono);
+    --hero-size: clamp(1.55rem, 2.6vw, 2.1rem);
   }
 
   [data-font='system'] {
@@ -113,6 +114,7 @@
     --font-display: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, Helvetica, Arial, sans-serif;
     --font-body: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, Helvetica, Arial, sans-serif;
     --font-mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
+    --hero-size: clamp(1.7rem, 2.8vw, 2.25rem);
   }
 }
 
