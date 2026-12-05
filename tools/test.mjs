@@ -542,6 +542,7 @@ eq(parsed.prefix, 'b64', 'parseSearchInput extracts command prefix');
 eq(parsed.rawArgs, 'hello   world  ', 'parseSearchInput preserves exact internal and trailing spaces');
 eq(parsed.query, 'hello world', 'parseSearchInput collapses query whitespace');
 assert(Array.isArray(search.COMMANDS) && search.COMMANDS.some(c => c.name === 'set'), 'COMMANDS registry includes set');
+assert(Array.isArray(search.COMMANDS) && search.COMMANDS.some(c => c.name === 'rev'), 'COMMANDS registry includes rev');
 const sorted = widget.sortTodos([
   { id: '1', text: 'low', prio: 'l', done: false },
   { id: '2', text: 'done-high', prio: 'h', done: true },
@@ -557,7 +558,12 @@ eq(search.evaluateExpression('10-4*2'), '2', '10-4*2 = 2');
 eq(search.evaluateExpression('(2+3)*4'), '20', 'parens respected');
 eq(search.evaluateExpression('2**3'), '8', '2**3 = 8');
 eq(search.evaluateExpression('2^3'), '8', '2^3 = 8');
+eq(search.evaluateExpression('2*3^2'), '18', 'exponent binds tighter than multiplication');
+eq(search.evaluateExpression('2^3^2'), '512', 'exponent is right-associative');
+eq(search.evaluateExpression('-2^2'), '-4', 'unary minus applies after exponent');
+eq(search.evaluateExpression('(-2)^2'), '4', 'parenthesized negative base squares');
 eq(search.evaluateExpression('7%3'), '1', '7%3 = 1');
+eq(search.evaluateExpression('2026-12-05'), null, 'ISO date string not treated as arithmetic');
 eq(search.evaluateExpression('abc'), null, 'non-arithmetic returns null');
 eq(search.evaluateExpression('2/0'), null, 'division by zero returns null');
 assert(search.calculateCidr('192.168.1.0/24').includes('Usable Hosts: 254'), 'cidr /24 = 254 hosts');
@@ -566,6 +572,60 @@ const rs = search.generateRevShells('10.10.14.2', '4444');
 assert(rs.includes('10.10.14.2') && rs.includes('4444'), 'rev shells include ip/port');
 const rsSafe = search.generateRevShells('$(rm -rf /)', 'evil');
 assert(!rsSafe.includes('rm -rf') && !rsSafe.includes('evil'), 'rev shells sanitize bad input');
+
+// ---------------------------------------------------------------------------
+section('regressions — raw strings, deleted edit target, habit streak & backup sanitization');
+resetStorage();
+store.set('HERO_GREET', 'Welcome');
+eq(_ls.get('warmode_hero_greet'), 'Welcome', 'raw-string hero key stored without JSON quotes');
+store.resetAll();
+eq(_ls.get('warmode_hero_greet'), 'Welcome', 'store.resetAll preserves unquoted hero greeting');
+
+resetStorage();
+store.set('TODOS', [
+  { id: 't1', text: 'first', prio: null, done: false },
+  { id: 't2', text: 'second', prio: 'h', done: false },
+]);
+globalThis.document.getElementById = (id) => id === 'todo-input' ? input : null;
+widget.editTodo(0);
+widget.deleteTodo(0);
+input.value = 'recreated';
+widget.addTodo({ key: 'Enter', preventDefault() {}, target: input });
+globalThis.document.getElementById = realGetEl;
+const afterDeletedEdit = store.get('TODOS');
+eq(afterDeletedEdit[0].id, 't2', 'remaining todo not overwritten when edited todo was deleted');
+eq(afterDeletedEdit[0].text, 'second', 'remaining todo text preserved');
+eq(afterDeletedEdit.length, 2, 'edited text saved as new todo instead of clobbering');
+
+resetStorage();
+store.set('HABITS', [{ id: 'h1', text: 'A', done: true }, { id: 'h2', text: 'B', done: false }]);
+localStorage.setItem('warmode_habit_date', dayKeyNow());
+widget.deleteHabit(1);
+eq(localStorage.getItem('warmode_streak'), '1', 'deleting last incomplete habit updates streak to 1');
+globalThis.document.getElementById = (id) => id === 'habit-input' ? input : null;
+input.value = 'C';
+widget.addHabit({ key: 'Enter', preventDefault() {}, target: input });
+globalThis.document.getElementById = realGetEl;
+eq(localStorage.getItem('warmode_streak'), '0', 'adding incomplete habit resets today streak to 0');
+
+function dayKeyNow() {
+  return new Date().toLocaleDateString('en-CA');
+}
+
+resetStorage();
+const trickyBackup = JSON.stringify({
+  app: 'Warmode',
+  version: 1,
+  exportedAt: new Date().toISOString(),
+  data: {
+    warmode_hero_greet: '2026',
+    warmode_todos: JSON.stringify([null, { text: 'valid', done: true }, { bad: 1 }]),
+  },
+});
+const resTricky = backup.importBackup(trickyBackup);
+assert(resTricky.ok === true, 'backup with numeric-looking raw string and noisy todos imports OK');
+eq(localStorage.getItem('warmode_hero_greet'), '2026', 'numeric-looking hero greeting preserved on import');
+deepEq(store.get('TODOS'), [{ text: 'valid', done: true }], 'malformed todo entries filtered out on import');
 
 // ===========================================================================
 console.log('\n' + '─'.repeat(50));

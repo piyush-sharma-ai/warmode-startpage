@@ -34,7 +34,7 @@ export function renderQuickTools() {
         className: 'q-empty',
         textContent: isEditMode
           ? 'No tools yet — add one with "+ Tool / Cheat".'
-          : 'No instant tools configured. Press ⌥G to add some.',
+          : `No instant tools configured. Press ${/Mac|iPhone|iPad|iPod/i.test(navigator?.platform || navigator?.userAgent || '') ? '⌥G' : 'Alt+G'} to add some.`,
       })
     );
   }
@@ -108,6 +108,7 @@ export function renderQuickTools() {
       wrap.addEventListener('dragend', function () {
         this.classList.remove('dragging');
         dragToolIdx = null;
+        document.querySelectorAll('.q-chip-wrap.drag-over').forEach(el => el.classList.remove('drag-over'));
       });
     }
 
@@ -190,8 +191,8 @@ export function openToolModal(editIdx = null, forceCheatKey = null) {
     contentInput.value = '';
   }
 
-  modal.classList.add('show');
   prepareModal('tool-modal');
+  modal.classList.add('show');
   lblInput.focus();
 }
 
@@ -250,20 +251,20 @@ export function saveCustomTool() {
     // A trailing space in the raw (untrimmed) input means "prefill the search
     // box" rather than "run immediately" — e.g. "gh " or "b64 ".
     const isFill = /\s$/.test(rawKey);
-    const cmd = keyTrimmed;
+    const cmd = isFill ? keyTrimmed + ' ' : keyTrimmed;
     const toolObj = { label, mode: isFill ? 'fill' : 'run', cmd };
 
     if (editIdx !== null && quickTools[editIdx]) {
       quickTools[editIdx] = toolObj;
     } else {
-      const existing = quickTools.findIndex(t => t.cmd === cmd);
+      const existing = quickTools.findIndex(t => t.cmd.trim() === keyTrimmed);
       if (existing >= 0) quickTools[existing] = toolObj;
       else quickTools.push(toolObj);
     }
     store.set('QUICK_TOOLS', quickTools);
     closeToolModal();
     if (!isFill) runQuickCmd(cmd);
-    else fillQuickCmd(cmd + ' ');
+    else fillQuickCmd(cmd);
     showToast(`✔ Saved Instant Tool: ${label}`);
   }
 }

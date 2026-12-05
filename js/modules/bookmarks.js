@@ -37,6 +37,7 @@ export function renderBookmarks() {
     ul.innerHTML = `
       <li class="col-title">
         <span ${isEditMode ? 'contenteditable="true" title="Click to rename category"' : ''} 
+              onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}"
               onblur="window.updateColTitle?.(${cIdx}, this.innerText)" 
               spellcheck="false">${escapeHTML(section.title || '// SECTION')}</span>
         <button type="button" class="edit-toggle add-btn" onclick="window.openSiteModal?.(${cIdx})" title="Add new link" aria-label="Add new link">+</button>
@@ -151,7 +152,6 @@ function moveBookmark(fromC, fromL, toC, toL) {
 
   const targetLinks = bookmarksData[toC].links;
   let insertAt = Number.isInteger(toL) ? toL : targetLinks.length;
-  if (fromC === toC && toL > fromL) insertAt -= 1;
   insertAt = Math.max(0, Math.min(insertAt, targetLinks.length));
   targetLinks.splice(insertAt, 0, item);
   store.set('BOOKMARKS', bookmarksData);
@@ -159,7 +159,10 @@ function moveBookmark(fromC, fromL, toC, toL) {
 
 function updateColTitle(colIndex, newTitle) {
   const bookmarksData = store.get('BOOKMARKS');
-  bookmarksData[colIndex].title = newTitle.trim() || '// SECTION';
+  if (!bookmarksData[colIndex]) return;
+  const normalized = newTitle.replace(/[\r\n]+/g, ' ').trim() || '// SECTION';
+  if (bookmarksData[colIndex].title === normalized) return;
+  bookmarksData[colIndex].title = normalized;
   store.set('BOOKMARKS', bookmarksData);
 }
 

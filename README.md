@@ -108,23 +108,25 @@ Numeric input is evaluated as a calculator expression (e.g. `2+3*4`).
 
 ## Keyboard shortcuts
 
-| Shortcut | Action |
-|----------|--------|
-| `⌘K` / `Ctrl+K` | Focus the search bar |
-| `/` | Focus the search bar (when not typing in an input) |
-| `Alt+Z` | Toggle Zen mode |
-| `Alt+P` | Start / stop Pomodoro timer |
-| `Alt+A` | Cycle focus audio |
-| `Alt+B` | Toggle box breathing |
-| `Alt+M` | Open Gmail / mailboxes menu |
-| `Alt+S` | Toggle scratchpad |
-| `Alt+T` | Cycle theme |
-| `Alt+L` | Toggle dark / light mode |
-| `Alt+G` | Toggle edit mode |
-| `Alt+K` | Open shortcuts & commands reference |
-| `Escape` | Close open modals and overlays |
+Shortcuts automatically display `⌥` / `⌘` on macOS and `Alt+` / `Ctrl+` on Windows & Linux:
 
-Shortcuts are suppressed while you are typing inside an input or textarea.
+| macOS | Windows / Linux | Action |
+|-------|-----------------|--------|
+| `⌘K` | `Ctrl+K` | Focus the search bar |
+| `/` | `/` | Focus the search bar (when not typing in an input) |
+| `⌥Z` | `Alt+Z` | Toggle Zen mode |
+| `⌥P` | `Alt+P` | Start / stop Pomodoro timer |
+| `⌥A` | `Alt+A` | Cycle focus audio |
+| `⌥B` | `Alt+B` | Toggle box breathing |
+| `⌥M` | `Alt+M` | Open Gmail / mailboxes menu |
+| `⌥S` | `Alt+S` | Toggle scratchpad |
+| `⌥T` | `Alt+T` | Cycle theme |
+| `⌥L` | `Alt+L` | Toggle dark / light mode |
+| `⌥G` | `Alt+G` | Toggle edit mode |
+| `⌥K` | `Alt+K` | Open shortcuts & commands reference |
+| `Escape` | `Escape` | Close open modals and overlays |
+
+`⌥` / `Alt+` and `/` shortcuts are suppressed while you are typing inside an input, textarea, or editable text field (except `⌘K` / `Ctrl+K` and `Escape`, which always work; `⌥` / `Alt+` shortcuts also work from an empty search bar on startup).
 
 ## Technology stack
 
@@ -202,6 +204,8 @@ npm run check
 
 | Service | Purpose | Avoidable? |
 |---------|---------|------------|
+| fonts.googleapis.com | Inter and JetBrains Mono web fonts (via `css/main.css`) | Falls back to local system/monospace fonts when offline or blocked |
+| db.onlinewebfonts.com | CT Thuman hero display font (via `css/main.css`) | Falls back to `--font-display` when offline or blocked |
 | www.google.com/s2/favicons | Site favicon images for bookmarks and dock (only when Favicon Mode is set to **Google**) | Yes — defaults to **Off** (or choose **Local Letter**); zero external requests in both modes |
 | api.ipify.org | Public IP lookup, only when you run the `ip` command | Yes — simply do not run `ip` |
 

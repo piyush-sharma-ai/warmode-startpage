@@ -25,6 +25,7 @@
 import { showToast, dayKey } from './core.js';
 import { store, readWithLegacy } from './storage.js';
 import { renderPomoChart } from './scratchpad.js';
+import { checkDailyHabitReset } from './widget.js';
 
 const POMO_CHANNEL = 'warmode-pomo';
 const STATUS_IDLE = 'idle';
@@ -40,6 +41,8 @@ let clockLoopStarted = false;
 let broadcastChannel = null;
 let silencingBroadcast = false;
 let storageListenerBound = false;
+let visibilityListenerBound = false;
+let lastKnownDay = dayKey(new Date());
 
 let state = {
   startMs: 0,
@@ -240,6 +243,20 @@ export function initTimer() {
     });
   }
 
+  if (!visibilityListenerBound && typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    visibilityListenerBound = true;
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'visible') return;
+      const today = dayKey(new Date());
+      if (today !== lastKnownDay) {
+        lastKnownDay = today;
+        updateDay();
+        checkDailyHabitReset();
+        renderPomoChart();
+      }
+    });
+  }
+
   stopInterval();
   if (state.status === STATUS_RUNNING) {
     if (remainingSeconds() <= 0) {
@@ -253,10 +270,11 @@ export function initTimer() {
   }
 }
 
-/** One-second live clock when no Pomodoro is active. */
+/** One-second live clock when no Pomodoro is active (only if #clock-display is visible). */
 function dateTime() {
   const clockElem = document.getElementById('clock-display');
-  if (clockElem && (state.status === STATUS_IDLE || state.status === STATUS_COMPLETED)) {
+  if (!clockElem || clockElem.hidden) return;
+  if (state.status === STATUS_IDLE || state.status === STATUS_COMPLETED) {
     clockElem.innerText = new Date().toLocaleTimeString();
   }
   if (!clockLoopStarted) {
@@ -264,7 +282,7 @@ function dateTime() {
     setInterval(() => {
       if (state.status === STATUS_IDLE || state.status === STATUS_COMPLETED) {
         const el = document.getElementById('clock-display');
-        if (el) el.innerText = new Date().toLocaleTimeString();
+        if (el && !el.hidden) el.innerText = new Date().toLocaleTimeString();
       }
     }, 1000);
   }
@@ -272,6 +290,13 @@ function dateTime() {
 
 function updateDay() {
   const n = new Date();
+  const today = dayKey(n);
+  if (today !== lastKnownDay) {
+    lastKnownDay = today;
+    checkDailyHabitReset();
+    renderSysStatus();
+    renderPomoChart();
+  }
   const p = Math.round((n - new Date(n.getFullYear(), n.getMonth(), n.getDate())) / 864e5 * 100);
   const bar = document.getElementById('dp-bar'), txt = document.getElementById('dp-txt');
   if (bar) bar.style.width = p + '%';
@@ -401,6 +426,9 @@ function playCompletionChime() {
     const Ctor = window.AudioContext || window.webkitAudioContext;
     if (!Ctor) return;
     const ctx = new Ctor();
+    if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+      ctx.resume().catch(() => {});
+    }
     [528, 660, 792].forEach((freq, idx) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
@@ -414,25 +442,43 @@ function playCompletionChime() {
       osc.start(ctx.currentTime + idx * 0.18);
       osc.stop(ctx.currentTime + idx * 0.18 + 1.15);
     });
+    setTimeout(() => {
+      if (typeof ctx.close === 'function') ctx.close().catch(() => {});
+    }, 2000);
   } catch (e) {}
 }
 
 function finishPomodoro() {
   stopInterval();
   const completedLabel = state.label;
+  const sessionStartMs = state.startMs;
+
+  // Guard against duplicate recording when multiple open tabs finish together.
+  let alreadyRecordedByAnotherTab = false;
+  if (sessionStartMs > 0) {
+    try {
+      const persisted = JSON.parse(localStorage.getItem('warmode_pomo_state') || 'null');
+      if (persisted && persisted.status === STATUS_COMPLETED && persisted.startMs === sessionStartMs) {
+        alreadyRecordedByAnotherTab = true;
+      }
+    } catch (e) { /* ignore */ }
+  }
+
   state.status = STATUS_COMPLETED;
   state.remainingMs = 0;
   saveState();
-  if (completedLabel !== 'BREAK') {
-    recordFocusSession();
+  if (!alreadyRecordedByAnotherTab) {
+    if (completedLabel !== 'BREAK') {
+      recordFocusSession();
+    }
+    playCompletionChime();
+    showCompletionNotification();
+    showToast(completedLabel === 'BREAK'
+      ? '☕ Break complete! Ready for WarMode.'
+      : '🍅 Focus session complete! Take a 5m break.');
   }
-  playCompletionChime();
-  showCompletionNotification();
   renderSysStatus();
   document.title = 'WarMode';
-  showToast(completedLabel === 'BREAK'
-    ? '☕ Break complete! Ready for WarMode.'
-    : '🍅 Focus session complete! Take a 5m break.');
   renderPomoChart();
 }
 

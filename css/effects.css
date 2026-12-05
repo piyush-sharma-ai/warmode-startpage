@@ -77,6 +77,7 @@
 
   .panel,
   #search input,
+  #search-form,
   #dock ul,
   #notes-widget,
   #bookmarks ul,
@@ -87,6 +88,10 @@
   .modal-box,
   #scratchpad-wrap {
     box-shadow: none;
+  }
+
+  #search-form:focus-within {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-primary) 18%, transparent);
   }
 
   ::selection {
@@ -110,11 +115,6 @@
     -webkit-background-clip: text;
     background-clip: text;
     color: transparent;
-  }
-
-  .light-mode .prompt-cursor {
-    background: var(--color-primary);
-    box-shadow: none;
   }
 
   .light-mode .q-chip,
@@ -174,7 +174,6 @@
      overflowing into adjacent text, and pulse #breathe-anchor via glow
      rather than transform: scale() so it never overlaps #hero, #search,
      or #notes-widget. */
-  #breathe-anchor.active ~ * .cyber-zen-svg,
   body.breathing .cyber-zen-svg {
     animation: zenBreathe 16s ease-in-out infinite;
   }

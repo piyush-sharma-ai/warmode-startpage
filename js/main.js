@@ -99,10 +99,23 @@ let initialized = false;
 
 function updateKeyboardHints() {
   const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || '');
-  const prefix = isMac ? '⌥' : 'Alt+';
   document.querySelectorAll('kbd[data-k]').forEach(k => {
+    const sep = k.dataset.sep || '';
+    const prefix = isMac ? `⌥${sep}` : `Alt${sep || '+'}`;
     k.textContent = prefix + k.dataset.k;
   });
+  document.querySelectorAll('kbd[data-combo="search"]').forEach(k => {
+    k.textContent = isMac ? '/ or ⌘K' : '/ or Ctrl+K';
+  });
+  const q = document.getElementById('q');
+  if (q && !isMac) {
+    q.placeholder = q.placeholder.replace('⌘K', 'Ctrl+K');
+  }
+  if (!isMac) {
+    document.querySelectorAll('[title*="⌥"]').forEach(el => {
+      el.title = el.title.replace(/⌥/g, 'Alt+');
+    });
+  }
 }
 
 function init() {

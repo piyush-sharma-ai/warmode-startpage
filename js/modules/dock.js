@@ -114,7 +114,12 @@ function handleDrop(e) {
 }
 
 function handleDragEnd() {
+  this.classList.remove('dragging');
   this.classList.remove('dock-dragging');
+  dragDockIndex = null;
+  document.querySelectorAll('.dynamic-dock.dock-drag-over').forEach(el => {
+    el.classList.remove('dock-drag-over');
+  });
 }
 
 function deleteDockItem(idx) {

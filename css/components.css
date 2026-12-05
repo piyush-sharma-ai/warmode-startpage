@@ -109,42 +109,6 @@
   /* =========================================================
      HEADER & STATUS BAR
      ========================================================= */
-  .prompt-user {
-    color: var(--color-primary);
-    font-weight: var(--font-weight-semibold);
-  }
-
-  .prompt-colon {
-    color: var(--color-text-secondary);
-  }
-
-  .prompt-path {
-    color: var(--color-primary);
-    font-weight: var(--font-weight-semibold);
-  }
-
-  .prompt-hash {
-    color: var(--color-warning);
-    margin-left: 2px;
-    font-weight: var(--font-weight-semibold);
-  }
-
-  .prompt-cursor {
-    display: inline-block;
-    width: 7px;
-    height: 0.95em;
-    background: var(--color-success);
-    vertical-align: middle;
-    margin-left: 6px;
-    box-shadow: 0 0 8px var(--color-success);
-    animation: blink 1.2s step-end infinite;
-  }
-
-  @keyframes blink {
-    0%, 100% { opacity: 1; }
-    50% { opacity: 0; }
-  }
-
   #weather {
     display: flex;
     align-items: center;
@@ -444,14 +408,6 @@
 
   .hero-text p {
     margin-top: var(--spacing-2);
-  }
-
-  .sk {
-    display: inline-block;
-    font-family: var(--font-display);
-    font-size: 1.02rem;
-    line-height: var(--line-height-normal);
-    color: var(--color-warning);
   }
 
   /* =========================================================
@@ -1156,7 +1112,7 @@
   .gm-info span {
     font-size: var(--font-size-sm);
     font-weight: var(--font-weight-medium);
-    color: #fff;
+    color: var(--color-text-primary);
     font-family: var(--font-body);
     white-space: nowrap;
     overflow: hidden;
@@ -1392,29 +1348,34 @@
   #todo-list input[type="checkbox"]:checked::after,
   #habit-list input[type="checkbox"]:checked::after {
     content: '✔';
-    color: #000;
+    color: var(--color-background);
     font-size: 9px;
     font-weight: bold;
   }
 
-  .delete-btn.del-row-btn {
+  .del-row-btn {
     background: none;
     border: none;
     color: var(--color-text-secondary);
-    font-size: 1.1rem;
+    font-size: 1.05rem;
     cursor: pointer;
     padding: 0 0.2rem;
-    transition: color var(--transition-fast);
+    transition: color var(--transition-fast), opacity var(--transition-fast);
     opacity: 0;
   }
 
-  #todo-list li:hover .delete-btn.del-row-btn,
-  #habit-list li:hover .delete-btn.del-row-btn,
-  #snippet-list li:hover .delete-btn.del-row-btn {
+  #todo-list li:hover .del-row-btn,
+  #todo-list li:focus-within .del-row-btn,
+  #habit-list li:hover .del-row-btn,
+  #habit-list li:focus-within .del-row-btn,
+  #snippet-list li:hover .del-row-btn,
+  #snippet-list li:focus-within .del-row-btn,
+  body.edit-mode .del-row-btn {
     opacity: 1;
   }
 
-  .delete-btn.del-row-btn:hover {
+  .del-row-btn:hover,
+  .del-row-btn:focus-visible {
     color: var(--color-error);
   }
 
@@ -1727,18 +1688,22 @@
   }
 
   .sc-row {
+    width: 100%;
     display: flex;
     justify-content: space-between;
     align-items: center;
+    gap: var(--spacing-2);
     padding: 0.38rem 0.5rem;
     border-radius: var(--radius-xs);
     font-size: var(--font-size-xs);
     color: var(--color-text-secondary);
+    text-align: left;
     cursor: pointer;
     transition: all var(--transition-fast);
   }
 
-  .sc-row:hover {
+  .sc-row:hover,
+  .sc-row:focus-visible {
     background-color: color-mix(in srgb, var(--color-primary) 14%, transparent);
     color: var(--color-text-primary);
   }

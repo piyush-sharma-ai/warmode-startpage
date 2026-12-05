@@ -433,40 +433,40 @@
             <div class="shortcuts-grid">
                 <div class="sc-col">
                     <h4>⚡ System Shortcuts</h4>
-                    <div class="sc-row" onclick="toggleZenMode(); closeShortcutsModal();"><span>Zen Mode (Hide Clutter)</span><kbd>⌥ + Z</kbd></div>
-                    <div class="sc-row" onclick="togglePomodoro(); closeShortcutsModal();"><span>Start/Stop 25m Pomodoro</span><kbd>⌥ + P</kbd></div>
-                    <div class="sc-row" onclick="cycleAudio();"><span>Focus Audio (Brown/Pink/40Hz)</span><kbd>⌥ + A</kbd></div>
-                    <div class="sc-row" onclick="toggleBreathing(); closeShortcutsModal();"><span>Box Breathing Pacer (4-4-4-4)</span><kbd>⌥ + B</kbd></div>
-                    <div class="sc-row" onclick="toggleGmailMenu(event); closeShortcutsModal();"><span>Open Root Mailboxes</span><kbd>⌥ + M</kbd></div>
-                    <div class="sc-row" onclick="toggleScratchpad(); closeShortcutsModal();"><span>Open Brain Dump Pad</span><kbd>⌥ + S</kbd></div>
-                    <div class="sc-row" onclick="cycleTheme(); closeShortcutsModal();"><span>Cycle 17 Dark Themes</span><kbd>⌥ + T</kbd></div>
-                    <div class="sc-row" onclick="toggleDarkMode(); closeShortcutsModal();"><span>Toggle Dark / Light Mode</span><kbd>⌥ + L</kbd></div>
-                    <div class="sc-row" onclick="toggleEditMode(); closeShortcutsModal();"><span>GUI Edit Mode (Edit Everything)</span><kbd>⌥ + G</kbd></div>
-                    <div class="sc-row" onclick="closeShortcutsModal(); document.getElementById('q').focus();"><span>Focus Search / Command Bar</span><kbd>/ or ⌘K</kbd></div>
+                    <button type="button" class="sc-row" onclick="toggleZenMode(); closeShortcutsModal();"><span>Zen Mode (Hide Clutter)</span><kbd data-k="Z" data-sep=" + ">⌥ + Z</kbd></button>
+                    <button type="button" class="sc-row" onclick="togglePomodoro(); closeShortcutsModal();"><span>Start/Stop 25m Pomodoro</span><kbd data-k="P" data-sep=" + ">⌥ + P</kbd></button>
+                    <button type="button" class="sc-row" onclick="cycleAudio();"><span>Focus Audio (Brown/Pink/40Hz)</span><kbd data-k="A" data-sep=" + ">⌥ + A</kbd></button>
+                    <button type="button" class="sc-row" onclick="toggleBreathing(); closeShortcutsModal();"><span>Box Breathing Pacer (4-4-4-4)</span><kbd data-k="B" data-sep=" + ">⌥ + B</kbd></button>
+                    <button type="button" class="sc-row" onclick="toggleGmailMenu(event); closeShortcutsModal();"><span>Open Root Mailboxes</span><kbd data-k="M" data-sep=" + ">⌥ + M</kbd></button>
+                    <button type="button" class="sc-row" onclick="toggleScratchpad(); closeShortcutsModal();"><span>Open Brain Dump Pad</span><kbd data-k="S" data-sep=" + ">⌥ + S</kbd></button>
+                    <button type="button" class="sc-row" onclick="cycleTheme(); closeShortcutsModal();"><span>Cycle 17 Dark Themes</span><kbd data-k="T" data-sep=" + ">⌥ + T</kbd></button>
+                    <button type="button" class="sc-row" onclick="toggleDarkMode(); closeShortcutsModal();"><span>Toggle Dark / Light Mode</span><kbd data-k="L" data-sep=" + ">⌥ + L</kbd></button>
+                    <button type="button" class="sc-row" onclick="toggleEditMode(); closeShortcutsModal();"><span>GUI Edit Mode (Edit Everything)</span><kbd data-k="G" data-sep=" + ">⌥ + G</kbd></button>
+                    <button type="button" class="sc-row" onclick="closeShortcutsModal(); document.getElementById('q').focus();"><span>Focus Search / Command Bar</span><kbd data-combo="search">/ or ⌘K</kbd></button>
                 </div>
                 <div class="sc-col">
                     <h4>🛠️ OffSec & Dev Commands</h4>
-                    <div class="sc-row" onclick="runQuickCmd('cheat dorks'); closeShortcutsModal();"><span>Google Dorks Cheat-Sheet</span><kbd>cheat dorks</kbd></div>
-                    <div class="sc-row" onclick="runQuickCmd('cheat linux'); closeShortcutsModal();"><span>Linux / OffSec Cheat-Sheet</span><kbd>cheat linux</kbd></div>
-                    <div class="sc-row" onclick="runQuickCmd('cheat privesc'); closeShortcutsModal();"><span>Linux PrivEsc Checklist</span><kbd>cheat privesc</kbd></div>
-                    <div class="sc-row" onclick="runQuickCmd('rev 10.10.14.2 4444'); closeShortcutsModal();"><span>Reverse Shell Generator</span><kbd>rev [ip] [port]</kbd></div>
-                    <div class="sc-row" onclick="fillQuickCmd('b64 '); closeShortcutsModal();"><span>Base64 Encode / Decode</span><kbd>b64 [text]</kbd></div>
-                    <div class="sc-row" onclick="fillQuickCmd('jwt '); closeShortcutsModal();"><span>Decode JWT Token Locally</span><kbd>jwt [token]</kbd></div>
-                    <div class="sc-row" onclick="fillQuickCmd('hash '); closeShortcutsModal();"><span>SHA-256 & SHA-1 Hash</span><kbd>hash [text]</kbd></div>
-                    <div class="sc-row" onclick="runQuickCmd('cidr 10.10.14.0/24'); closeShortcutsModal();"><span>Subnet / CIDR Calculator</span><kbd>cidr [ip/mask]</kbd></div>
-                    <div class="sc-row" onclick="runQuickCmd('pass 20'); closeShortcutsModal();"><span>Copy 20-Char Secure Password</span><kbd>pass [len]</kbd></div>
+                    <button type="button" class="sc-row" onclick="runQuickCmd('cheat dorks'); closeShortcutsModal();"><span>Google Dorks Cheat-Sheet</span><kbd>cheat dorks</kbd></button>
+                    <button type="button" class="sc-row" onclick="runQuickCmd('cheat linux'); closeShortcutsModal();"><span>Linux / OffSec Cheat-Sheet</span><kbd>cheat linux</kbd></button>
+                    <button type="button" class="sc-row" onclick="runQuickCmd('cheat privesc'); closeShortcutsModal();"><span>Linux PrivEsc Checklist</span><kbd>cheat privesc</kbd></button>
+                    <button type="button" class="sc-row" onclick="runQuickCmd('rev 10.10.14.2 4444'); closeShortcutsModal();"><span>Reverse Shell Generator</span><kbd>rev [ip] [port]</kbd></button>
+                    <button type="button" class="sc-row" onclick="fillQuickCmd('b64 '); closeShortcutsModal();"><span>Base64 Encode / Decode</span><kbd>b64 [text]</kbd></button>
+                    <button type="button" class="sc-row" onclick="fillQuickCmd('jwt '); closeShortcutsModal();"><span>Decode JWT Token Locally</span><kbd>jwt [token]</kbd></button>
+                    <button type="button" class="sc-row" onclick="fillQuickCmd('hash '); closeShortcutsModal();"><span>SHA-256 & SHA-1 Hash</span><kbd>hash [text]</kbd></button>
+                    <button type="button" class="sc-row" onclick="runQuickCmd('cidr 10.10.14.0/24'); closeShortcutsModal();"><span>Subnet / CIDR Calculator</span><kbd>cidr [ip/mask]</kbd></button>
+                    <button type="button" class="sc-row" onclick="runQuickCmd('pass 20'); closeShortcutsModal();"><span>Copy 20-Char Secure Password</span><kbd>pass [len]</kbd></button>
                 </div>
                 <div class="sc-col">
                     <h4>🚀 Search Bangs & Productivity</h4>
-                    <div class="sc-row" onclick="fillQuickCmd('gh '); closeShortcutsModal();"><span>Search GitHub Directly</span><kbd>gh [query]</kbd></div>
-                    <div class="sc-row" onclick="fillQuickCmd('yt '); closeShortcutsModal();"><span>Search YouTube Directly</span><kbd>yt [query]</kbd></div>
-                    <div class="sc-row" onclick="fillQuickCmd('sh '); closeShortcutsModal();"><span>Search Shodan.io</span><kbd>sh [query]</kbd></div>
-                    <div class="sc-row" onclick="fillQuickCmd('cve '); closeShortcutsModal();"><span>Search NIST CVE Database</span><kbd>cve [query]</kbd></div>
-                    <div class="sc-row" onclick="fillQuickCmd('ai '); closeShortcutsModal();"><span>Ask ChatGPT Directly</span><kbd>ai [prompt]</kbd></div>
-                    <div class="sc-row" onclick="fillQuickCmd('add '); closeShortcutsModal();"><span>Quick Add Task (!h, !m, !l)</span><kbd>add [task] !h</kbd></div>
-                    <div class="sc-row" onclick="fillQuickCmd('focus '); closeShortcutsModal();"><span>Lock In Primary Mission</span><kbd>focus [goal]</kbd></div>
-                    <div class="sc-row" onclick="runQuickCmd('pomo 50'); closeShortcutsModal();"><span>Custom 50m Deep Work Timer</span><kbd>pomo 50</kbd></div>
-                    <div class="sc-row" onclick="openToolModal(); closeShortcutsModal();"><span>Create Custom Cheat-Sheet / Tool</span><kbd>+ Cheat</kbd></div>
+                    <button type="button" class="sc-row" onclick="fillQuickCmd('gh '); closeShortcutsModal();"><span>Search GitHub Directly</span><kbd>gh [query]</kbd></button>
+                    <button type="button" class="sc-row" onclick="fillQuickCmd('yt '); closeShortcutsModal();"><span>Search YouTube Directly</span><kbd>yt [query]</kbd></button>
+                    <button type="button" class="sc-row" onclick="fillQuickCmd('sh '); closeShortcutsModal();"><span>Search Shodan.io</span><kbd>sh [query]</kbd></button>
+                    <button type="button" class="sc-row" onclick="fillQuickCmd('cve '); closeShortcutsModal();"><span>Search NIST CVE Database</span><kbd>cve [query]</kbd></button>
+                    <button type="button" class="sc-row" onclick="fillQuickCmd('ai '); closeShortcutsModal();"><span>Ask ChatGPT Directly</span><kbd>ai [prompt]</kbd></button>
+                    <button type="button" class="sc-row" onclick="fillQuickCmd('add '); closeShortcutsModal();"><span>Quick Add Task (!h, !m, !l)</span><kbd>add [task] !h</kbd></button>
+                    <button type="button" class="sc-row" onclick="fillQuickCmd('focus '); closeShortcutsModal();"><span>Lock In Primary Mission</span><kbd>focus [goal]</kbd></button>
+                    <button type="button" class="sc-row" onclick="runQuickCmd('pomo 50'); closeShortcutsModal();"><span>Custom 50m Deep Work Timer</span><kbd>pomo 50</kbd></button>
+                    <button type="button" class="sc-row" onclick="closeShortcutsModal(); openToolModal();"><span>Create Custom Cheat-Sheet / Tool</span><kbd>+ Cheat</kbd></button>
                 </div>
             </div>
         </div>
@@ -576,8 +576,11 @@
             var timer = window.WarMode && window.WarMode.req && window.WarMode.req('timer');
             if (timer && typeof timer.getPomodoroState === 'function') {
               var s = timer.getPomodoroState();
-              if (s && s.isPomodoroActive && typeof s.pomodoroSeconds === 'number') {
-                return pad(Math.floor(s.pomodoroSeconds / 60)) + ':' + pad(s.pomodoroSeconds % 60);
+              if (s && (s.status === 'running' || s.status === 'paused') && typeof s.pomodoroSeconds === 'number') {
+                return {
+                  icon: s.status === 'paused' ? '⏸' : '⏱',
+                  text: pad(Math.floor(s.pomodoroSeconds / 60)) + ':' + pad(s.pomodoroSeconds % 60)
+                };
               }
             }
           } catch (e) { /* bundle not ready or API changed */ }
@@ -592,9 +595,9 @@
           var countdown = pomodoroCountdown();
 
           if (countdown) {
-            var parts = countdown.split(':');
+            var parts = countdown.text.split(':');
             el.innerHTML =
-              span('tc-icon', '⏱') +
+              span('tc-icon', countdown.icon) +
               span('tc-h', parts[0]) +
               span('tc-sep', ':') +
               span('tc-m', parts[1]);

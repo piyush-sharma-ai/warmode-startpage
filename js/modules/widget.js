@@ -107,8 +107,8 @@ export function renderTodos() {
         <span>${escapeHTML(t.text)}</span>
       </label>
       <div class="row-actions">
-        <button type="button" class="delete-btn del-row-btn" data-idx="${i}" data-act="edit" title="Edit task" aria-label="Edit task ${escapeHTML(t.text)}">✏️</button>
-        <button type="button" class="delete-btn del-row-btn" data-idx="${i}" data-act="del" title="Delete task" aria-label="Delete task ${escapeHTML(t.text)}">×</button>
+        <button type="button" class="del-row-btn" data-idx="${i}" data-act="edit" title="Edit task" aria-label="Edit task ${escapeHTML(t.text)}">✏️</button>
+        <button type="button" class="del-row-btn" data-idx="${i}" data-act="del" title="Delete task" aria-label="Delete task ${escapeHTML(t.text)}">×</button>
       </div>
     `;
     frag.appendChild(li);
@@ -117,7 +117,12 @@ export function renderTodos() {
 }
 
 export function addTodo(e) {
-  if (e.key === 'Escape') { cancelEdit(); e.preventDefault(); return; }
+  if (e.key === 'Escape') {
+    if (editState && editState.type === 'todo' && typeof e.stopPropagation === 'function') e.stopPropagation();
+    cancelEdit();
+    e.preventDefault();
+    return;
+  }
   if (e.key !== 'Enter') return;
   e.preventDefault();
   const raw = e.target.value.trim();
@@ -126,13 +131,14 @@ export function addTodo(e) {
 
   if (editState && editState.type === 'todo') {
     const todos = store.get('TODOS') || [];
-    let idx = editState.id ? todos.findIndex(t => t.id === editState.id) : -1;
-    if (idx < 0 && todos[editState.index]) idx = editState.index;
+    const idx = editState.id ? todos.findIndex(t => t.id === editState.id) : -1;
     if (idx >= 0) {
       const id = todos[idx].id || editState.id || nextId();
       todos[idx] = { ...todos[idx], id, text, prio, done: todos[idx].done };
-      store.set('TODOS', todos);
+    } else {
+      todos.push({ id: nextId(), text, prio, done: false });
     }
+    store.set('TODOS', todos);
     editState = null;
     e.target.value = '';
     return;
@@ -279,8 +285,8 @@ export function renderHabits() {
         <span>${escapeHTML(h.text)}</span>
       </label>
       <div class="row-actions">
-        <button type="button" class="delete-btn del-row-btn" data-idx="${i}" data-act="edit" title="Edit habit" aria-label="Edit habit ${escapeHTML(h.text)}">✏️</button>
-        <button type="button" class="delete-btn del-row-btn" data-idx="${i}" data-act="del" title="Delete habit" aria-label="Delete habit ${escapeHTML(h.text)}">×</button>
+        <button type="button" class="del-row-btn" data-idx="${i}" data-act="edit" title="Edit habit" aria-label="Edit habit ${escapeHTML(h.text)}">✏️</button>
+        <button type="button" class="del-row-btn" data-idx="${i}" data-act="del" title="Delete habit" aria-label="Delete habit ${escapeHTML(h.text)}">×</button>
       </div>
     `;
     frag.appendChild(li);
@@ -289,8 +295,23 @@ export function renderHabits() {
   updateStreakBadge();
 }
 
+function recomputeHabitStreak(habits) {
+  const today = dayKey(new Date());
+  const log = habitLog();
+  log[today] = habits.length > 0 && habits.every(h => h.done);
+  saveHabitLog(log);
+  const streak = computeStreak(log, today);
+  try { localStorage.setItem('warmode_streak', String(streak)); } catch (e) {}
+  updateStreakBadge();
+}
+
 export function addHabit(e) {
-  if (e.key === 'Escape') { cancelEdit(); e.preventDefault(); return; }
+  if (e.key === 'Escape') {
+    if (editState && editState.type === 'habit' && typeof e.stopPropagation === 'function') e.stopPropagation();
+    cancelEdit();
+    e.preventDefault();
+    return;
+  }
   if (e.key !== 'Enter') return;
   e.preventDefault();
   const val = e.target.value.trim();
@@ -298,13 +319,15 @@ export function addHabit(e) {
 
   if (editState && editState.type === 'habit') {
     const habits = store.get('HABITS') || [];
-    let idx = editState.id ? habits.findIndex(h => h.id === editState.id) : -1;
-    if (idx < 0 && habits[editState.index]) idx = editState.index;
+    const idx = editState.id ? habits.findIndex(h => h.id === editState.id) : -1;
     if (idx >= 0) {
       const id = habits[idx].id || editState.id || nextId();
       habits[idx] = { ...habits[idx], id, text: val, done: habits[idx].done };
-      store.set('HABITS', habits);
+    } else {
+      habits.push({ id: nextId(), text: val, done: false });
+      recomputeHabitStreak(habits);
     }
+    store.set('HABITS', habits);
     editState = null;
     e.target.value = '';
     return;
@@ -313,6 +336,7 @@ export function addHabit(e) {
   const habits = store.get('HABITS') || [];
   habits.push({ id: nextId(), text: val, done: false });
   store.set('HABITS', habits);
+  recomputeHabitStreak(habits);
   e.target.value = '';
 }
 
@@ -337,14 +361,7 @@ export function toggleHabit(i) {
   if (!habits[i]) return;
   habits[i].done = !habits[i].done;
   store.set('HABITS', habits);
-
-  const today = dayKey(new Date());
-  const log = habitLog();
-  log[today] = habits.length > 0 && habits.every(h => h.done);
-  saveHabitLog(log);
-  const streak = computeStreak(log, today);
-  try { localStorage.setItem('warmode_streak', String(streak)); } catch (e) {}
-  updateStreakBadge();
+  recomputeHabitStreak(habits);
 }
 
 export function deleteHabit(i) {
@@ -352,6 +369,7 @@ export function deleteHabit(i) {
   if (!habits[i]) return;
   habits.splice(i, 1);
   store.set('HABITS', habits);
+  recomputeHabitStreak(habits);
 }
 
 /* ========== SNIPPETS ========== */
@@ -373,8 +391,8 @@ export function renderSnippets() {
         <code class="snip-code">${escapeHTML(renderedCode)}</code>
       </button>
       <div class="row-actions">
-        <button type="button" class="delete-btn del-row-btn" data-idx="${i}" data-act="edit" title="Edit snippet" aria-label="Edit snippet ${escapeHTML(s.title)}">✏️</button>
-        <button type="button" class="delete-btn del-row-btn" data-idx="${i}" data-act="del" title="Delete snippet" aria-label="Delete snippet ${escapeHTML(s.title)}">×</button>
+        <button type="button" class="del-row-btn" data-idx="${i}" data-act="edit" title="Edit snippet" aria-label="Edit snippet ${escapeHTML(s.title)}">✏️</button>
+        <button type="button" class="del-row-btn" data-idx="${i}" data-act="del" title="Delete snippet" aria-label="Delete snippet ${escapeHTML(s.title)}">×</button>
       </div>
     `;
     frag.appendChild(li);
@@ -391,7 +409,12 @@ export function copySnippet(i) {
 }
 
 export function addSnippet(e) {
-  if (e.key === 'Escape') { cancelEdit(); e.preventDefault(); return; }
+  if (e.key === 'Escape') {
+    if (editState && editState.type === 'snippet' && typeof e.stopPropagation === 'function') e.stopPropagation();
+    cancelEdit();
+    e.preventDefault();
+    return;
+  }
   if (e.key !== 'Enter') return;
   e.preventDefault();
   const raw = e.target.value.trim();
@@ -403,13 +426,14 @@ export function addSnippet(e) {
 
   if (editState && editState.type === 'snippet') {
     const snippets = store.get('SNIPPETS') || [];
-    let idx = editState.id ? snippets.findIndex(s => s.id === editState.id) : -1;
-    if (idx < 0 && snippets[editState.index]) idx = editState.index;
+    const idx = editState.id ? snippets.findIndex(s => s.id === editState.id) : -1;
     if (idx >= 0) {
       const id = snippets[idx].id || editState.id || nextId();
       snippets[idx] = { ...snippets[idx], id, title: title || 'Snippet', code };
-      store.set('SNIPPETS', snippets);
+    } else {
+      snippets.push({ id: nextId(), title: title || 'Snippet', code });
     }
+    store.set('SNIPPETS', snippets);
     editState = null;
     e.target.value = '';
     return;

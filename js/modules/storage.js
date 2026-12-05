@@ -42,6 +42,30 @@ const STORAGE_KEYS = {
   VARS: 'warmode_vars',
 };
 
+// Keys stored as plain raw strings in localStorage (used by pre-paint scripts
+// and direct DOM modules) rather than JSON-encoded values.
+const RAW_STRING_STORAGE_KEYS = new Set([
+  STORAGE_KEYS.HERO_GREET,
+  STORAGE_KEYS.HERO_SUB,
+  STORAGE_KEYS.PROMPT_USER,
+  STORAGE_KEYS.PROMPT_PATH,
+  STORAGE_KEYS.PROMPT_HASH,
+  STORAGE_KEYS.HABIT_DATE,
+  STORAGE_KEYS.FAVICON_MODE,
+  STORAGE_KEYS.LINK_OPEN_MODE,
+]);
+
+function readRawString(storageKey, raw, fallback) {
+  if (raw === null) return fallback;
+  if (raw.startsWith('"') && raw.endsWith('"')) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (typeof parsed === 'string') return parsed;
+    } catch { /* treat as literal raw string */ }
+  }
+  return raw;
+}
+
 /** Convert a `warmode_*` storage key to its legacy `traichu_*` equivalent. */
 export function legacyKeyFor(storageKey) {
   if (typeof storageKey !== 'string' || !storageKey.startsWith(PREFIX)) return null;
@@ -149,7 +173,11 @@ class Store {
       // readWithLegacy forward-ports any legacy traichu_* value into the
       // warmode_* key on first read, so returning users keep their data.
       const raw = readWithLegacy(storageKey);
-      this.data[key] = raw === null ? JSON.parse(JSON.stringify(defaultValue)) : safeLoadJSON(storageKey, defaultValue);
+      if (RAW_STRING_STORAGE_KEYS.has(storageKey)) {
+        this.data[key] = readRawString(storageKey, raw, defaultValue);
+      } else {
+        this.data[key] = raw === null ? JSON.parse(JSON.stringify(defaultValue)) : safeLoadJSON(storageKey, defaultValue);
+      }
     });
   }
 
@@ -161,7 +189,17 @@ class Store {
     const storageKey = STORAGE_KEYS[key];
     let ok = true;
     if (storageKey) {
-      ok = safeSaveJSON(storageKey, value);
+      if (RAW_STRING_STORAGE_KEYS.has(storageKey)) {
+        try {
+          localStorage.setItem(storageKey, String(value ?? ''));
+          ok = true;
+        } catch (e) {
+          console.error(`Failed to save ${storageKey}:`, e);
+          ok = false;
+        }
+      } else {
+        ok = safeSaveJSON(storageKey, value);
+      }
       if (!ok) {
         console.error(`Warmode: failed to persist ${storageKey}`);
         // Keep memory in sync with what actually persisted; do not apply the

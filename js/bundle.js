@@ -317,6 +317,30 @@ const STORAGE_KEYS = {
   VARS: 'warmode_vars',
 };
 
+// Keys stored as plain raw strings in localStorage (used by pre-paint scripts
+// and direct DOM modules) rather than JSON-encoded values.
+const RAW_STRING_STORAGE_KEYS = new Set([
+  STORAGE_KEYS.HERO_GREET,
+  STORAGE_KEYS.HERO_SUB,
+  STORAGE_KEYS.PROMPT_USER,
+  STORAGE_KEYS.PROMPT_PATH,
+  STORAGE_KEYS.PROMPT_HASH,
+  STORAGE_KEYS.HABIT_DATE,
+  STORAGE_KEYS.FAVICON_MODE,
+  STORAGE_KEYS.LINK_OPEN_MODE,
+]);
+
+function readRawString(storageKey, raw, fallback) {
+  if (raw === null) return fallback;
+  if (raw.startsWith('"') && raw.endsWith('"')) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (typeof parsed === 'string') return parsed;
+    } catch { /* treat as literal raw string */ }
+  }
+  return raw;
+}
+
 /** Convert a `warmode_*` storage key to its legacy `traichu_*` equivalent. */
 function legacyKeyFor(storageKey) {
   if (typeof storageKey !== 'string' || !storageKey.startsWith(PREFIX)) return null;
@@ -424,7 +448,11 @@ class Store {
       // readWithLegacy forward-ports any legacy traichu_* value into the
       // warmode_* key on first read, so returning users keep their data.
       const raw = readWithLegacy(storageKey);
-      this.data[key] = raw === null ? JSON.parse(JSON.stringify(defaultValue)) : safeLoadJSON(storageKey, defaultValue);
+      if (RAW_STRING_STORAGE_KEYS.has(storageKey)) {
+        this.data[key] = readRawString(storageKey, raw, defaultValue);
+      } else {
+        this.data[key] = raw === null ? JSON.parse(JSON.stringify(defaultValue)) : safeLoadJSON(storageKey, defaultValue);
+      }
     });
   }
 
@@ -436,7 +464,17 @@ class Store {
     const storageKey = STORAGE_KEYS[key];
     let ok = true;
     if (storageKey) {
-      ok = safeSaveJSON(storageKey, value);
+      if (RAW_STRING_STORAGE_KEYS.has(storageKey)) {
+        try {
+          localStorage.setItem(storageKey, String(value ?? ''));
+          ok = true;
+        } catch (e) {
+          console.error(`Failed to save ${storageKey}:`, e);
+          ok = false;
+        }
+      } else {
+        ok = safeSaveJSON(storageKey, value);
+      }
       if (!ok) {
         console.error(`Warmode: failed to persist ${storageKey}`);
         // Keep memory in sync with what actually persisted; do not apply the
@@ -761,52 +799,67 @@ function stopBreathingGuide() {
 
   __def("hero", function (module, exports, __req) {
     "use strict";
+    var storage = __req("storage");
+    var store = storage.store;
 
 /**
  * Hero Module - Editable hero text + terminal prompt
  */
 
-const DEFAULTS = {
-  greet: 'Welcome',
-  sub: 'Focused. Productive. Private.',
-  user: 'user@warmode',
-  path: '~',
-  hash: '$',
-};
+
+
+const FIELDS = [
+  { id: 'greeting', key: 'HERO_GREET', fallback: 'Welcome', singleLine: true },
+  { id: 'subline-text', key: 'HERO_SUB', fallback: 'Focused. Productive. Private.', singleLine: false },
+  { id: 'prompt-user', key: 'PROMPT_USER', fallback: 'user@warmode', singleLine: true },
+  { id: 'prompt-path', key: 'PROMPT_PATH', fallback: '~', singleLine: true },
+  { id: 'prompt-hash', key: 'PROMPT_HASH', fallback: '$', singleLine: true },
+];
 
 function setText(id, value) {
   const el = document.getElementById(id);
   if (el) el.innerText = value;
 }
 
-function getText(id, fallback) {
+function getText(id, fallback, singleLine = false) {
   const el = document.getElementById(id);
-  const value = el ? el.innerText.trim() : '';
+  let value = el ? el.innerText.trim() : '';
+  if (singleLine) value = value.replace(/[\r\n]+/g, ' ').trim();
   return value || fallback;
 }
 
 function initHero() {
   loadHeroText();
+  FIELDS.forEach(({ key, singleLine }) => {
+    store.subscribe(key, loadHeroText);
+    if (singleLine) {
+      const field = FIELDS.find(f => f.key === key);
+      const el = field && document.getElementById(field.id);
+      if (el) {
+        el.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            el.blur();
+          }
+        });
+      }
+    }
+  });
 }
 
 function loadHeroText() {
-  setText('greeting', localStorage.getItem('warmode_hero_greet') || DEFAULTS.greet);
-  setText('subline-text', localStorage.getItem('warmode_hero_sub') || DEFAULTS.sub);
-  setText('prompt-user', localStorage.getItem('warmode_prompt_user') || DEFAULTS.user);
-  setText('prompt-path', localStorage.getItem('warmode_prompt_path') || DEFAULTS.path);
-  setText('prompt-hash', localStorage.getItem('warmode_prompt_hash') || DEFAULTS.hash);
+  FIELDS.forEach(({ id, key, fallback }) => {
+    const val = store.get(key);
+    setText(id, typeof val === 'string' && val ? val : fallback);
+  });
 }
 
 function saveHeroText() {
-  localStorage.setItem('warmode_hero_greet', getText('greeting', DEFAULTS.greet));
-  localStorage.setItem('warmode_hero_sub', getText('subline-text', DEFAULTS.sub));
-  localStorage.setItem('warmode_prompt_user', getText('prompt-user', DEFAULTS.user));
-  localStorage.setItem('warmode_prompt_path', getText('prompt-path', DEFAULTS.path));
-  localStorage.setItem('warmode_prompt_hash', getText('prompt-hash', DEFAULTS.hash));
-
-  // Keep the on-screen text in sync with what was actually persisted.
-  setText('greeting', localStorage.getItem('warmode_hero_greet'));
-  setText('subline-text', localStorage.getItem('warmode_hero_sub'));
+  FIELDS.forEach(({ id, key, fallback, singleLine }) => {
+    const next = getText(id, fallback, singleLine);
+    store.set(key, next);
+    setText(id, next);
+  });
 }
     exports["initHero"] = initHero;
     exports["saveHeroText"] = saveHeroText;
@@ -1033,6 +1086,8 @@ function cycleAudio() {
       // If Web Audio is unavailable, still allow cycling the saved preference.
       audioModeIndex = (audioModeIndex + 1) % AUDIO_MODES.length;
       try { localStorage.setItem(STORAGE_KEY, String(audioModeIndex)); } catch (e) {}
+      updateAudioBadge();
+      return;
     }
     updateAudioBadge();
     showToast(`Focus Audio: ${AUDIO_MODES[audioModeIndex]}`);
@@ -1059,8 +1114,10 @@ function toggleAudio() {
 function updateAudioBadge() {
   const badge = document.getElementById('audio-status');
   if (!badge) return;
+  const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || '');
+  const shortcut = isMac ? '⌥A' : 'Alt+A';
   const suffix = audioModeIndex > 0 && !isAudioPlaying ? ' (paused)' : '';
-  badge.innerHTML = `🎧 ${AUDIO_MODES[audioModeIndex]}${suffix} <kbd data-k="A">⌥A</kbd>`;
+  badge.innerHTML = `🎧 ${AUDIO_MODES[audioModeIndex]}${suffix} <kbd data-k="A">${shortcut}</kbd>`;
   // "playing" reflects actual audio output, not the saved preference.
   badge.classList.toggle('playing', isAudioPlaying);
   badge.setAttribute('aria-pressed', String(isAudioPlaying));
@@ -1430,7 +1487,11 @@ function getActiveTheme() {
  * Import validates the envelope (and supports legacy flat backups for backward
  * compatibility) and validates each section independently before touching
  * localStorage. Invalid sections are skipped without overwriting existing data,
- * malformed/corrupt data is rejected, URLs are sanitized at the 
+ * malformed/corrupt data is rejected, URLs are sanitized at the import boundary,
+ * and imported content is never executed.
+ */
+
+
 
 
 const BACKUP_VERSION = 1;
@@ -1452,6 +1513,21 @@ const RAW_STRING_KEYS = new Set([
   'warmode_streak',
   'warmode_audio_mode',
   'warmode_theme',
+]);
+
+/** Raw keys whose semantic value is a string (even if the text looks like "2026" or "true"). */
+const RAW_TEXT_KEYS = new Set([
+  'warmode_zen',
+  'warmode_dark',
+  'warmode_theme_id',
+  'warmode_habit_date',
+  'warmode_favicon_mode',
+  'warmode_link_mode',
+  'warmode_hero_greet',
+  'warmode_hero_sub',
+  'warmode_prompt_user',
+  'warmode_prompt_path',
+  'warmode_prompt_hash',
 ]);
 
 function collectPomoCounterKeys() {
@@ -1559,6 +1635,62 @@ function sanitizeGmails(gmails) {
         ? (isSafeUrl(g.url) ? normalizeUrl(g.url) : '')
         : '',
     }));
+}
+
+function sanitizeTodos(todos) {
+  if (!Array.isArray(todos)) return [];
+  return todos
+    .filter((t) => t && typeof t === 'object' && typeof t.text === 'string')
+    .map((t) => ({
+      ...(typeof t.id === 'string' && t.id ? { id: t.id } : {}),
+      text: t.text,
+      ...(['h', 'm', 'l'].includes(t.prio) ? { prio: t.prio } : {}),
+      done: Boolean(t.done),
+    }));
+}
+
+function sanitizeHabits(habits) {
+  if (!Array.isArray(habits)) return [];
+  return habits
+    .filter((h) => h && typeof h === 'object' && typeof h.text === 'string')
+    .map((h) => ({
+      ...(typeof h.id === 'string' && h.id ? { id: h.id } : {}),
+      text: h.text,
+      done: Boolean(h.done),
+    }));
+}
+
+function sanitizeSnippets(snippets) {
+  if (!Array.isArray(snippets)) return [];
+  return snippets
+    .filter((s) => s && typeof s === 'object' && typeof s.code === 'string')
+    .map((s) => ({
+      ...(typeof s.id === 'string' && s.id ? { id: s.id } : {}),
+      title: typeof s.title === 'string' && s.title ? s.title : 'Snippet',
+      code: s.code,
+    }));
+}
+
+function sanitizeQuickTools(tools) {
+  if (!Array.isArray(tools)) return [];
+  return tools
+    .filter((t) => t && typeof t === 'object' && typeof t.label === 'string' && typeof t.cmd === 'string')
+    .map((t) => ({
+      label: t.label,
+      mode: t.mode === 'fill' ? 'fill' : 'run',
+      cmd: t.cmd,
+    }));
+}
+
+function sanitizeStringMap(obj) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return {};
+  const out = {};
+  Object.entries(obj).forEach(([k, v]) => {
+    if (typeof k === 'string' && v !== null && v !== undefined) {
+      out[k] = String(v);
+    }
+  });
+  return out;
 }
 
 function validateSection(key, value) {
@@ -1681,6 +1813,17 @@ function importBackup(text) {
       return;
     }
 
+    if (RAW_TEXT_KEYS.has(key)) {
+      if (typeof parsed === 'string') {
+        toStore[key] = parsed;
+      } else if (typeof parsed === 'number' || typeof parsed === 'boolean') {
+        toStore[key] = rawVal;
+      } else {
+        warnings.push(key);
+      }
+      return;
+    }
+
     if (key === STORAGE_KEYS.BOOKMARKS) {
       if (!Array.isArray(parsed)) { warnings.push(key); return; }
       toStore[key] = JSON.stringify(sanitizeBookmarks(parsed));
@@ -1694,6 +1837,31 @@ function importBackup(text) {
     if (key === STORAGE_KEYS.GMAILS) {
       if (!Array.isArray(parsed)) { warnings.push(key); return; }
       toStore[key] = JSON.stringify(sanitizeGmails(parsed));
+      return;
+    }
+    if (key === STORAGE_KEYS.TODOS) {
+      if (!Array.isArray(parsed)) { warnings.push(key); return; }
+      toStore[key] = JSON.stringify(sanitizeTodos(parsed));
+      return;
+    }
+    if (key === STORAGE_KEYS.HABITS) {
+      if (!Array.isArray(parsed)) { warnings.push(key); return; }
+      toStore[key] = JSON.stringify(sanitizeHabits(parsed));
+      return;
+    }
+    if (key === STORAGE_KEYS.SNIPPETS) {
+      if (!Array.isArray(parsed)) { warnings.push(key); return; }
+      toStore[key] = JSON.stringify(sanitizeSnippets(parsed));
+      return;
+    }
+    if (key === STORAGE_KEYS.QUICK_TOOLS) {
+      if (!Array.isArray(parsed)) { warnings.push(key); return; }
+      toStore[key] = JSON.stringify(sanitizeQuickTools(parsed));
+      return;
+    }
+    if (key === STORAGE_KEYS.CHEATS || key === STORAGE_KEYS.VARS) {
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) { warnings.push(key); return; }
+      toStore[key] = JSON.stringify(sanitizeStringMap(parsed));
       return;
     }
 
@@ -1731,6 +1899,7 @@ function importAllData(e) {
 
   const reader = new FileReader();
   reader.onload = (ev) => {
+    input.value = '';
     const result = importBackup(ev.target.result);
     if (result.ok) {
       const msg = result.warnings.length
@@ -1742,7 +1911,10 @@ function importAllData(e) {
       showToast('Import failed: ' + result.reason);
     }
   };
-  reader.onerror = () => showToast('Could not read backup file');
+  reader.onerror = () => {
+    input.value = '';
+    showToast('Could not read backup file');
+  };
   reader.readAsText(file);
 }
 
@@ -2105,8 +2277,8 @@ function renderTodos() {
         <span>${escapeHTML(t.text)}</span>
       </label>
       <div class="row-actions">
-        <button type="button" class="delete-btn del-row-btn" data-idx="${i}" data-act="edit" title="Edit task" aria-label="Edit task ${escapeHTML(t.text)}">✏️</button>
-        <button type="button" class="delete-btn del-row-btn" data-idx="${i}" data-act="del" title="Delete task" aria-label="Delete task ${escapeHTML(t.text)}">×</button>
+        <button type="button" class="del-row-btn" data-idx="${i}" data-act="edit" title="Edit task" aria-label="Edit task ${escapeHTML(t.text)}">✏️</button>
+        <button type="button" class="del-row-btn" data-idx="${i}" data-act="del" title="Delete task" aria-label="Delete task ${escapeHTML(t.text)}">×</button>
       </div>
     `;
     frag.appendChild(li);
@@ -2115,7 +2287,12 @@ function renderTodos() {
 }
 
 function addTodo(e) {
-  if (e.key === 'Escape') { cancelEdit(); e.preventDefault(); return; }
+  if (e.key === 'Escape') {
+    if (editState && editState.type === 'todo' && typeof e.stopPropagation === 'function') e.stopPropagation();
+    cancelEdit();
+    e.preventDefault();
+    return;
+  }
   if (e.key !== 'Enter') return;
   e.preventDefault();
   const raw = e.target.value.trim();
@@ -2124,13 +2301,14 @@ function addTodo(e) {
 
   if (editState && editState.type === 'todo') {
     const todos = store.get('TODOS') || [];
-    let idx = editState.id ? todos.findIndex(t => t.id === editState.id) : -1;
-    if (idx < 0 && todos[editState.index]) idx = editState.index;
+    const idx = editState.id ? todos.findIndex(t => t.id === editState.id) : -1;
     if (idx >= 0) {
       const id = todos[idx].id || editState.id || nextId();
       todos[idx] = { ...todos[idx], id, text, prio, done: todos[idx].done };
-      store.set('TODOS', todos);
+    } else {
+      todos.push({ id: nextId(), text, prio, done: false });
     }
+    store.set('TODOS', todos);
     editState = null;
     e.target.value = '';
     return;
@@ -2277,8 +2455,8 @@ function renderHabits() {
         <span>${escapeHTML(h.text)}</span>
       </label>
       <div class="row-actions">
-        <button type="button" class="delete-btn del-row-btn" data-idx="${i}" data-act="edit" title="Edit habit" aria-label="Edit habit ${escapeHTML(h.text)}">✏️</button>
-        <button type="button" class="delete-btn del-row-btn" data-idx="${i}" data-act="del" title="Delete habit" aria-label="Delete habit ${escapeHTML(h.text)}">×</button>
+        <button type="button" class="del-row-btn" data-idx="${i}" data-act="edit" title="Edit habit" aria-label="Edit habit ${escapeHTML(h.text)}">✏️</button>
+        <button type="button" class="del-row-btn" data-idx="${i}" data-act="del" title="Delete habit" aria-label="Delete habit ${escapeHTML(h.text)}">×</button>
       </div>
     `;
     frag.appendChild(li);
@@ -2287,8 +2465,23 @@ function renderHabits() {
   updateStreakBadge();
 }
 
+function recomputeHabitStreak(habits) {
+  const today = dayKey(new Date());
+  const log = habitLog();
+  log[today] = habits.length > 0 && habits.every(h => h.done);
+  saveHabitLog(log);
+  const streak = computeStreak(log, today);
+  try { localStorage.setItem('warmode_streak', String(streak)); } catch (e) {}
+  updateStreakBadge();
+}
+
 function addHabit(e) {
-  if (e.key === 'Escape') { cancelEdit(); e.preventDefault(); return; }
+  if (e.key === 'Escape') {
+    if (editState && editState.type === 'habit' && typeof e.stopPropagation === 'function') e.stopPropagation();
+    cancelEdit();
+    e.preventDefault();
+    return;
+  }
   if (e.key !== 'Enter') return;
   e.preventDefault();
   const val = e.target.value.trim();
@@ -2296,13 +2489,15 @@ function addHabit(e) {
 
   if (editState && editState.type === 'habit') {
     const habits = store.get('HABITS') || [];
-    let idx = editState.id ? habits.findIndex(h => h.id === editState.id) : -1;
-    if (idx < 0 && habits[editState.index]) idx = editState.index;
+    const idx = editState.id ? habits.findIndex(h => h.id === editState.id) : -1;
     if (idx >= 0) {
       const id = habits[idx].id || editState.id || nextId();
       habits[idx] = { ...habits[idx], id, text: val, done: habits[idx].done };
-      store.set('HABITS', habits);
+    } else {
+      habits.push({ id: nextId(), text: val, done: false });
+      recomputeHabitStreak(habits);
     }
+    store.set('HABITS', habits);
     editState = null;
     e.target.value = '';
     return;
@@ -2311,6 +2506,7 @@ function addHabit(e) {
   const habits = store.get('HABITS') || [];
   habits.push({ id: nextId(), text: val, done: false });
   store.set('HABITS', habits);
+  recomputeHabitStreak(habits);
   e.target.value = '';
 }
 
@@ -2335,14 +2531,7 @@ function toggleHabit(i) {
   if (!habits[i]) return;
   habits[i].done = !habits[i].done;
   store.set('HABITS', habits);
-
-  const today = dayKey(new Date());
-  const log = habitLog();
-  log[today] = habits.length > 0 && habits.every(h => h.done);
-  saveHabitLog(log);
-  const streak = computeStreak(log, today);
-  try { localStorage.setItem('warmode_streak', String(streak)); } catch (e) {}
-  updateStreakBadge();
+  recomputeHabitStreak(habits);
 }
 
 function deleteHabit(i) {
@@ -2350,6 +2539,7 @@ function deleteHabit(i) {
   if (!habits[i]) return;
   habits.splice(i, 1);
   store.set('HABITS', habits);
+  recomputeHabitStreak(habits);
 }
 
 /* ========== SNIPPETS ========== */
@@ -2371,8 +2561,8 @@ function renderSnippets() {
         <code class="snip-code">${escapeHTML(renderedCode)}</code>
       </button>
       <div class="row-actions">
-        <button type="button" class="delete-btn del-row-btn" data-idx="${i}" data-act="edit" title="Edit snippet" aria-label="Edit snippet ${escapeHTML(s.title)}">✏️</button>
-        <button type="button" class="delete-btn del-row-btn" data-idx="${i}" data-act="del" title="Delete snippet" aria-label="Delete snippet ${escapeHTML(s.title)}">×</button>
+        <button type="button" class="del-row-btn" data-idx="${i}" data-act="edit" title="Edit snippet" aria-label="Edit snippet ${escapeHTML(s.title)}">✏️</button>
+        <button type="button" class="del-row-btn" data-idx="${i}" data-act="del" title="Delete snippet" aria-label="Delete snippet ${escapeHTML(s.title)}">×</button>
       </div>
     `;
     frag.appendChild(li);
@@ -2389,7 +2579,12 @@ function copySnippet(i) {
 }
 
 function addSnippet(e) {
-  if (e.key === 'Escape') { cancelEdit(); e.preventDefault(); return; }
+  if (e.key === 'Escape') {
+    if (editState && editState.type === 'snippet' && typeof e.stopPropagation === 'function') e.stopPropagation();
+    cancelEdit();
+    e.preventDefault();
+    return;
+  }
   if (e.key !== 'Enter') return;
   e.preventDefault();
   const raw = e.target.value.trim();
@@ -2401,13 +2596,14 @@ function addSnippet(e) {
 
   if (editState && editState.type === 'snippet') {
     const snippets = store.get('SNIPPETS') || [];
-    let idx = editState.id ? snippets.findIndex(s => s.id === editState.id) : -1;
-    if (idx < 0 && snippets[editState.index]) idx = editState.index;
+    const idx = editState.id ? snippets.findIndex(s => s.id === editState.id) : -1;
     if (idx >= 0) {
       const id = snippets[idx].id || editState.id || nextId();
       snippets[idx] = { ...snippets[idx], id, title: title || 'Snippet', code };
-      store.set('SNIPPETS', snippets);
+    } else {
+      snippets.push({ id: nextId(), title: title || 'Snippet', code });
     }
+    store.set('SNIPPETS', snippets);
     editState = null;
     e.target.value = '';
     return;
@@ -2660,7 +2856,12 @@ function handleDrop(e) {
 }
 
 function handleDragEnd() {
+  this.classList.remove('dragging');
   this.classList.remove('dock-dragging');
+  dragDockIndex = null;
+  document.querySelectorAll('.dynamic-dock.dock-drag-over').forEach(el => {
+    el.classList.remove('dock-drag-over');
+  });
 }
 
 function deleteDockItem(idx) {
@@ -2807,6 +3008,7 @@ function renderBookmarks() {
     ul.innerHTML = `
       <li class="col-title">
         <span ${isEditMode ? 'contenteditable="true" title="Click to rename category"' : ''} 
+              onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}"
               onblur="window.updateColTitle?.(${cIdx}, this.innerText)" 
               spellcheck="false">${escapeHTML(section.title || '// SECTION')}</span>
         <button type="button" class="edit-toggle add-btn" onclick="window.openSiteModal?.(${cIdx})" title="Add new link" aria-label="Add new link">+</button>
@@ -2921,7 +3123,6 @@ function moveBookmark(fromC, fromL, toC, toL) {
 
   const targetLinks = bookmarksData[toC].links;
   let insertAt = Number.isInteger(toL) ? toL : targetLinks.length;
-  if (fromC === toC && toL > fromL) insertAt -= 1;
   insertAt = Math.max(0, Math.min(insertAt, targetLinks.length));
   targetLinks.splice(insertAt, 0, item);
   store.set('BOOKMARKS', bookmarksData);
@@ -2929,7 +3130,10 @@ function moveBookmark(fromC, fromL, toC, toL) {
 
 function updateColTitle(colIndex, newTitle) {
   const bookmarksData = store.get('BOOKMARKS');
-  bookmarksData[colIndex].title = newTitle.trim() || '// SECTION';
+  if (!bookmarksData[colIndex]) return;
+  const normalized = newTitle.replace(/[\r\n]+/g, ' ').trim() || '// SECTION';
+  if (bookmarksData[colIndex].title === normalized) return;
+  bookmarksData[colIndex].title = normalized;
   store.set('BOOKMARKS', bookmarksData);
 }
 
@@ -3306,7 +3510,7 @@ function renderQuickTools() {
         className: 'q-empty',
         textContent: isEditMode
           ? 'No tools yet — add one with "+ Tool / Cheat".'
-          : 'No instant tools configured. Press ⌥G to add some.',
+          : `No instant tools configured. Press ${/Mac|iPhone|iPad|iPod/i.test(navigator?.platform || navigator?.userAgent || '') ? '⌥G' : 'Alt+G'} to add some.`,
       })
     );
   }
@@ -3380,6 +3584,7 @@ function renderQuickTools() {
       wrap.addEventListener('dragend', function () {
         this.classList.remove('dragging');
         dragToolIdx = null;
+        document.querySelectorAll('.q-chip-wrap.drag-over').forEach(el => el.classList.remove('drag-over'));
       });
     }
 
@@ -3462,8 +3667,8 @@ function openToolModal(editIdx = null, forceCheatKey = null) {
     contentInput.value = '';
   }
 
-  modal.classList.add('show');
   prepareModal('tool-modal');
+  modal.classList.add('show');
   lblInput.focus();
 }
 
@@ -3522,20 +3727,20 @@ function saveCustomTool() {
     // A trailing space in the raw (untrimmed) input means "prefill the search
     // box" rather than "run immediately" — e.g. "gh " or "b64 ".
     const isFill = /\s$/.test(rawKey);
-    const cmd = keyTrimmed;
+    const cmd = isFill ? keyTrimmed + ' ' : keyTrimmed;
     const toolObj = { label, mode: isFill ? 'fill' : 'run', cmd };
 
     if (editIdx !== null && quickTools[editIdx]) {
       quickTools[editIdx] = toolObj;
     } else {
-      const existing = quickTools.findIndex(t => t.cmd === cmd);
+      const existing = quickTools.findIndex(t => t.cmd.trim() === keyTrimmed);
       if (existing >= 0) quickTools[existing] = toolObj;
       else quickTools.push(toolObj);
     }
     store.set('QUICK_TOOLS', quickTools);
     closeToolModal();
     if (!isFill) runQuickCmd(cmd);
-    else fillQuickCmd(cmd + ' ');
+    else fillQuickCmd(cmd);
     showToast(`✔ Saved Instant Tool: ${label}`);
   }
 }
@@ -3582,6 +3787,8 @@ function editCurrentCheatSheet() {
     var readWithLegacy = storage.readWithLegacy;
     var scratchpad = __req("scratchpad");
     var renderPomoChart = scratchpad.renderPomoChart;
+    var widget = __req("widget");
+    var checkDailyHabitReset = widget.checkDailyHabitReset;
 
 /**
  * Timer Module - Pomodoro, Day Progress & Focus Minutes Ledger
@@ -3611,6 +3818,7 @@ function editCurrentCheatSheet() {
 
 
 
+
 const POMO_CHANNEL = 'warmode-pomo';
 const STATUS_IDLE = 'idle';
 const STATUS_RUNNING = 'running';
@@ -3625,6 +3833,8 @@ let clockLoopStarted = false;
 let broadcastChannel = null;
 let silencingBroadcast = false;
 let storageListenerBound = false;
+let visibilityListenerBound = false;
+let lastKnownDay = dayKey(new Date());
 
 let state = {
   startMs: 0,
@@ -3825,6 +4035,20 @@ function initTimer() {
     });
   }
 
+  if (!visibilityListenerBound && typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    visibilityListenerBound = true;
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'visible') return;
+      const today = dayKey(new Date());
+      if (today !== lastKnownDay) {
+        lastKnownDay = today;
+        updateDay();
+        checkDailyHabitReset();
+        renderPomoChart();
+      }
+    });
+  }
+
   stopInterval();
   if (state.status === STATUS_RUNNING) {
     if (remainingSeconds() <= 0) {
@@ -3838,10 +4062,11 @@ function initTimer() {
   }
 }
 
-/** One-second live clock when no Pomodoro is active. */
+/** One-second live clock when no Pomodoro is active (only if #clock-display is visible). */
 function dateTime() {
   const clockElem = document.getElementById('clock-display');
-  if (clockElem && (state.status === STATUS_IDLE || state.status === STATUS_COMPLETED)) {
+  if (!clockElem || clockElem.hidden) return;
+  if (state.status === STATUS_IDLE || state.status === STATUS_COMPLETED) {
     clockElem.innerText = new Date().toLocaleTimeString();
   }
   if (!clockLoopStarted) {
@@ -3849,7 +4074,7 @@ function dateTime() {
     setInterval(() => {
       if (state.status === STATUS_IDLE || state.status === STATUS_COMPLETED) {
         const el = document.getElementById('clock-display');
-        if (el) el.innerText = new Date().toLocaleTimeString();
+        if (el && !el.hidden) el.innerText = new Date().toLocaleTimeString();
       }
     }, 1000);
   }
@@ -3857,6 +4082,13 @@ function dateTime() {
 
 function updateDay() {
   const n = new Date();
+  const today = dayKey(n);
+  if (today !== lastKnownDay) {
+    lastKnownDay = today;
+    checkDailyHabitReset();
+    renderSysStatus();
+    renderPomoChart();
+  }
   const p = Math.round((n - new Date(n.getFullYear(), n.getMonth(), n.getDate())) / 864e5 * 100);
   const bar = document.getElementById('dp-bar'), txt = document.getElementById('dp-txt');
   if (bar) bar.style.width = p + '%';
@@ -3986,6 +4218,9 @@ function playCompletionChime() {
     const Ctor = window.AudioContext || window.webkitAudioContext;
     if (!Ctor) return;
     const ctx = new Ctor();
+    if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+      ctx.resume().catch(() => {});
+    }
     [528, 660, 792].forEach((freq, idx) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
@@ -3999,25 +4234,43 @@ function playCompletionChime() {
       osc.start(ctx.currentTime + idx * 0.18);
       osc.stop(ctx.currentTime + idx * 0.18 + 1.15);
     });
+    setTimeout(() => {
+      if (typeof ctx.close === 'function') ctx.close().catch(() => {});
+    }, 2000);
   } catch (e) {}
 }
 
 function finishPomodoro() {
   stopInterval();
   const completedLabel = state.label;
+  const sessionStartMs = state.startMs;
+
+  // Guard against duplicate recording when multiple open tabs finish together.
+  let alreadyRecordedByAnotherTab = false;
+  if (sessionStartMs > 0) {
+    try {
+      const persisted = JSON.parse(localStorage.getItem('warmode_pomo_state') || 'null');
+      if (persisted && persisted.status === STATUS_COMPLETED && persisted.startMs === sessionStartMs) {
+        alreadyRecordedByAnotherTab = true;
+      }
+    } catch (e) { /* ignore */ }
+  }
+
   state.status = STATUS_COMPLETED;
   state.remainingMs = 0;
   saveState();
-  if (completedLabel !== 'BREAK') {
-    recordFocusSession();
+  if (!alreadyRecordedByAnotherTab) {
+    if (completedLabel !== 'BREAK') {
+      recordFocusSession();
+    }
+    playCompletionChime();
+    showCompletionNotification();
+    showToast(completedLabel === 'BREAK'
+      ? '☕ Break complete! Ready for WarMode.'
+      : '🍅 Focus session complete! Take a 5m break.');
   }
-  playCompletionChime();
-  showCompletionNotification();
   renderSysStatus();
   document.title = 'WarMode';
-  showToast(completedLabel === 'BREAK'
-    ? '☕ Break complete! Ready for WarMode.'
-    : '🍅 Focus session complete! Take a 5m break.');
   renderPomoChart();
 }
 
@@ -4173,6 +4426,7 @@ function getPomodoroState() {
 
 let omniSelectedIndex = -1;
 let currentOmniItems = [];
+let lastModifierEvent = null;
 
 const commonPorts = {
   "20": "FTP Data", "21": "FTP Control", "22": "SSH", "23": "Telnet",
@@ -4247,6 +4501,7 @@ const COMMANDS = [
   { name: 'epoch', args: ['[ts]'], help: 'Current Unix epoch or convert timestamp' },
   { name: 'hex', args: ['<val>'], help: 'Base converter or ASCII to hex' },
   { name: 'cidr', args: ['<ip/mask>'], help: 'Subnet / CIDR calculator' },
+  { name: 'rev', args: ['<ip>', '<port>'], help: 'Generate reverse-shell payloads' },
   { name: 'port', args: ['<port>'], help: 'Look up common TCP/UDP port' },
   { name: 'ip', args: [], help: 'Fetch public IP via api.ipify.org' },
 ];
@@ -4332,6 +4587,7 @@ function setOmniSelection(nextIndex) {
 }
 
 function handleOmniKeydown(e) {
+  lastModifierEvent = (e.ctrlKey || e.metaKey) ? { ctrlKey: e.ctrlKey, metaKey: e.metaKey } : null;
   const isOpen = omniSelectedIndex >= 0 || currentOmniItems.length > 0;
   if (!isOpen) return;
   if (e.key === 'ArrowDown') {
@@ -4342,7 +4598,7 @@ function handleOmniKeydown(e) {
     setOmniSelection(omniSelectedIndex - 1);
   } else if (e.key === 'Enter' && omniSelectedIndex >= 0) {
     e.preventDefault();
-    executeOmniItem(omniSelectedIndex);
+    executeOmniItem(omniSelectedIndex, e);
   } else if (e.key === 'Escape') {
     closeOmniSuggestions();
   }
@@ -4370,6 +4626,8 @@ function executeOmniItem(idx, event) {
 
 function handleSearch(e) {
   if (e && e.preventDefault) e.preventDefault();
+  const modEvent = lastModifierEvent;
+  lastModifierEvent = null;
   const inputElem = document.getElementById('q');
   if (!inputElem) return;
 
@@ -4422,8 +4680,11 @@ function handleSearch(e) {
   }
   if (prefix === 'add' && rawArgs) {
     const { text, prio } = parsePriority(rawArgs);
-    const todos = store.get('TODOS');
-    todos.push({ text, prio, done: false });
+    const id = (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function')
+      ? crypto.randomUUID()
+      : Date.now().toString(36) + Math.random().toString(36).slice(2, 9);
+    const todos = store.get('TODOS') || [];
+    todos.push({ id, text, prio, done: false });
     store.set('TODOS', todos);
     clearInput();
     showToast("Task Added");
@@ -4438,14 +4699,12 @@ function handleSearch(e) {
     const mins = Math.min(180, Math.max(1, parseFloat(query) || 25));
     startCustomPomodoro(mins, "POMODORO");
     clearInput();
-    showToast(`🍅 ${mins}m Pomodoro Started`);
     return;
   }
   if (prefix === 'break') {
     const mins = Math.min(60, Math.max(1, parseFloat(query) || 5));
     startCustomPomodoro(mins, "BREAK");
     clearInput();
-    showToast(`☕ ${mins}m Break Started`);
     return;
   }
   if (prefix === 'cheat') {
@@ -4465,8 +4724,26 @@ function handleSearch(e) {
     return;
   }
   if (prefix === 'b64' && rawArgs) {
-    let out = `Encoded: ${btoa(unescape(encodeURIComponent(rawArgs)))}`;
-    try { out += `\nDecoded: ${decodeURIComponent(escape(atob(rawArgs)))}`; } catch (err) { out += `\nDecoded: (invalid base64)`; }
+    const encodeUtf8Base64 = (s) => {
+      const bytes = new TextEncoder().encode(s);
+      let bin = '';
+      bytes.forEach(b => { bin += String.fromCharCode(b); });
+      return btoa(bin);
+    };
+    let out = `Encoded: ${encodeUtf8Base64(rawArgs)}`;
+    try {
+      const bin = atob(rawArgs.trim());
+      const bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
+      try {
+        const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+        out += `\nDecoded: ${text}`;
+      } catch {
+        const hexPreview = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join(' ');
+        out += `\nDecoded: (${bytes.length} binary bytes) ${hexPreview}`;
+      }
+    } catch (err) {
+      out += `\nDecoded: (invalid base64)`;
+    }
     showOverlay("BASE64 CODEC", out);
     return;
   }
@@ -4482,12 +4759,13 @@ function handleSearch(e) {
   }
   if (prefix === 'jwt' && rawArgs) {
     try {
-      const segs = rawArgs.split('.');
+      const segs = rawArgs.trim().split('.');
       if (segs.length < 2) throw new Error('not a JWT');
       const decode = (s) => {
         const b64 = s.replace(/-/g, '+').replace(/_/g, '/');
         const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
-        return JSON.stringify(JSON.parse(decodeURIComponent(escape(atob(padded)))), null, 2);
+        const bytes = Uint8Array.from(atob(padded), c => c.charCodeAt(0));
+        return JSON.stringify(JSON.parse(new TextDecoder().decode(bytes)), null, 2);
       };
       showOverlay("JWT DECODER", `// HEADER:\n${decode(segs[0])}\n\n// PAYLOAD:\n${decode(segs[1])}`);
     } catch (err) {
@@ -4535,6 +4813,10 @@ function handleSearch(e) {
       }
       if (Math.abs(ts) < 1e12) ts *= 1000;
       const d = new Date(ts);
+      if (Number.isNaN(d.getTime())) {
+        showOverlay("EPOCH ERROR", "Timestamp out of valid Date range.");
+        return;
+      }
       showOverlay(
         "EPOCH CONVERTER",
         `Input:  ${query}\nLocal:  ${d.toString()}\nUTC:    ${d.toUTCString()}\nISO:    ${d.toISOString()}`
@@ -4543,12 +4825,15 @@ function handleSearch(e) {
     return;
   }
   if (prefix === 'hex' && rawArgs) {
-    const num = Number(rawArgs);
-    if (Number.isFinite(num) && rawArgs.trim() !== '') {
-      showOverlay("NUMBER BASE CONVERTER", `Decimal: ${num}\nHex:     0x${num.toString(16).toUpperCase()}\nBinary:  0b${num.toString(2)}\nOctal:   0o${num.toString(8)}`);
+    const trimmed = rawArgs.trim();
+    const num = Number(trimmed);
+    if (Number.isInteger(num) && trimmed !== '') {
+      const sign = num < 0 ? '-' : '';
+      const abs = Math.abs(num);
+      showOverlay("NUMBER BASE CONVERTER", `Decimal: ${num}\nHex:     ${sign}0x${abs.toString(16).toUpperCase()}\nBinary:  ${sign}0b${abs.toString(2)}\nOctal:   ${sign}0o${abs.toString(8)}`);
     } else {
-      const hexStr = Array.from(rawArgs).map(c => c.charCodeAt(0).toString(16).padStart(2, '0')).join(' ');
-      showOverlay("ASCII TO HEX", hexStr);
+      const hexStr = Array.from(new TextEncoder().encode(rawArgs), b => b.toString(16).padStart(2, '0')).join(' ');
+      showOverlay("UTF-8 TO HEX", hexStr);
     }
     return;
   }
@@ -4617,7 +4902,7 @@ function handleSearch(e) {
   }
 
   inputElem.value = '';
-  openLink(targetUrl, undefined);
+  openLink(targetUrl, modEvent || undefined);
 }
 
 /**
@@ -4625,6 +4910,7 @@ function handleSearch(e) {
  * Returns null when the input is not a pure arithmetic expression.
  */
 function evaluateExpression(input) {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(String(input ?? '').trim())) return null;
   const expr = input.replace(/\^/g, '**');
   if (!/^[\d\s+\-*/().%*]+$/.test(expr)) return null;
   if (!/[+\-*/%]/.test(expr)) return null;
@@ -4649,13 +4935,12 @@ function evaluateExpression(input) {
 
   function parseTerm() {
     let value = parseUnary();
-    while (peek() === '*' || peek() === '/' || peek() === '%' || peek() === '**') {
+    while (peek() === '*' || peek() === '/' || peek() === '%') {
       const op = next();
       const rhs = parseUnary();
       if (op === '*') value *= rhs;
       else if (op === '/') value /= rhs;
-      else if (op === '%') value %= rhs;
-      else value = Math.pow(value, rhs);
+      else value %= rhs;
     }
     return value;
   }
@@ -4663,7 +4948,16 @@ function evaluateExpression(input) {
   function parseUnary() {
     if (peek() === '-') { next(); return -parseUnary(); }
     if (peek() === '+') { next(); return parseUnary(); }
-    return parsePrimary();
+    return parsePower();
+  }
+
+  function parsePower() {
+    const base = parsePrimary();
+    if (peek() === '**') {
+      next();
+      return Math.pow(base, parseUnary());
+    }
+    return base;
   }
 
   function parsePrimary() {
@@ -4928,13 +5222,19 @@ function focusSearch(select = true) {
 }
 
 function handleKeydown(e) {
-  if ((e.metaKey || e.ctrlKey) && (e.code === 'KeyK' || e.key === 'k')) {
+  if ((e.metaKey || e.ctrlKey) && !e.altKey && (e.code === 'KeyK' || e.key === 'k' || e.key === 'K')) {
     e.preventDefault();
     focusSearch();
     return;
   }
 
-  if (e.altKey && !e.metaKey && !e.ctrlKey) {
+  const active = document.activeElement;
+  const tag = active ? active.tagName : '';
+  const isTyping = tag === 'INPUT' || tag === 'TEXTAREA' || (active && active.isContentEditable);
+  const isEmptySearch = active && active.id === 'q' && !active.value;
+  const isAltGraph = typeof e.getModifierState === 'function' && e.getModifierState('AltGraph');
+
+  if (e.altKey && !e.metaKey && !e.ctrlKey && !isAltGraph && (!isTyping || isEmptySearch)) {
     const handlers = {
       KeyZ: toggleZenMode,
       KeyP: togglePomodoro,
@@ -4943,8 +5243,8 @@ function handleKeydown(e) {
       KeyA: cycleAudio,
       KeyB: toggleBreathing,
       KeyT: cycleTheme,
-      KeyL: toggleDarkMode,       // Alt+L (Alt+D conflicts with browser address bar on Windows)
-      KeyG: toggleEditMode,       // Alt+G (Alt+E conflicts with browser Edit menu on Windows)
+      KeyL: toggleDarkMode,       // Alt+L / Option+L (Alt+D conflicts with browser address bar)
+      KeyG: toggleEditMode,       // Alt+G / Option+G (Alt+E conflicts with browser Edit menu)
       KeyK: toggleShortcutsModal,
     };
     const handler = handlers[e.code];
@@ -4966,11 +5266,9 @@ function handleKeydown(e) {
     closeShortcutsModal();
     const sp = document.getElementById('scratchpad-wrap');
     if (sp) sp.classList.remove('show');
+    return;
   }
 
-  const active = document.activeElement;
-  const tag = active ? active.tagName : '';
-  const isTyping = tag === 'INPUT' || tag === 'TEXTAREA' || (active && active.isContentEditable);
   if (e.key === '/' && !isTyping) {
     e.preventDefault();
     focusSearch(false);
@@ -4987,8 +5285,10 @@ function handleClick(e) {
   const insideGmailModal = gmailModal && gmailModal.contains(target);
   if (!insideDock && !insideGmailModal) closeGmailMenu();
 
+  const shortcutsModal = document.getElementById('shortcuts-modal');
+  const insideShortcutsAction = shortcutsModal && target !== shortcutsModal && shortcutsModal.contains(target);
   const searchArea = document.getElementById('search-area');
-  if (!searchArea || !searchArea.contains(target)) {
+  if ((!searchArea || !searchArea.contains(target)) && !insideShortcutsAction) {
     closeCheatOverlay();
     closeOmniSuggestions();
   }
@@ -5409,10 +5709,23 @@ let initialized = false;
 
 function updateKeyboardHints() {
   const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || '');
-  const prefix = isMac ? '⌥' : 'Alt+';
   document.querySelectorAll('kbd[data-k]').forEach(k => {
+    const sep = k.dataset.sep || '';
+    const prefix = isMac ? `⌥${sep}` : `Alt${sep || '+'}`;
     k.textContent = prefix + k.dataset.k;
   });
+  document.querySelectorAll('kbd[data-combo="search"]').forEach(k => {
+    k.textContent = isMac ? '/ or ⌘K' : '/ or Ctrl+K';
+  });
+  const q = document.getElementById('q');
+  if (q && !isMac) {
+    q.placeholder = q.placeholder.replace('⌘K', 'Ctrl+K');
+  }
+  if (!isMac) {
+    document.querySelectorAll('[title*="⌥"]').forEach(el => {
+      el.title = el.title.replace(/⌥/g, 'Alt+');
+    });
+  }
 }
 
 function init() {

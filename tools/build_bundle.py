@@ -33,7 +33,7 @@ ORDER = [
     "bookmarks", "gmail", "tools", "timer", "search", "edit", "keyboard", "taskbar",
 ]
 
-IMPORT_RE = re.compile(r"import\s+[\s\S]*?from\s+['\"][^'\"]+['\"];?")
+IMPORT_RE = re.compile(r"^import\s+[\s\S]*?from\s+['\"][^'\"]+['\"];?", re.M)
 EXPORT_LIST_RE = re.compile(r"^(\s*)export\s*\{([^}]*)\};?\s*$")
 EXPORT_DECL_RE = re.compile(
     r"^(\s*)export\s+(default\s+)?(async\s+function|function|const|let|var|class)\s+"

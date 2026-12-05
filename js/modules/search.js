@@ -13,6 +13,7 @@ import { toggleShortcutsModal } from './shortcuts.js';
 
 let omniSelectedIndex = -1;
 let currentOmniItems = [];
+let lastModifierEvent = null;
 
 const commonPorts = {
   "20": "FTP Data", "21": "FTP Control", "22": "SSH", "23": "Telnet",
@@ -87,6 +88,7 @@ export const COMMANDS = [
   { name: 'epoch', args: ['[ts]'], help: 'Current Unix epoch or convert timestamp' },
   { name: 'hex', args: ['<val>'], help: 'Base converter or ASCII to hex' },
   { name: 'cidr', args: ['<ip/mask>'], help: 'Subnet / CIDR calculator' },
+  { name: 'rev', args: ['<ip>', '<port>'], help: 'Generate reverse-shell payloads' },
   { name: 'port', args: ['<port>'], help: 'Look up common TCP/UDP port' },
   { name: 'ip', args: [], help: 'Fetch public IP via api.ipify.org' },
 ];
@@ -172,6 +174,7 @@ function setOmniSelection(nextIndex) {
 }
 
 function handleOmniKeydown(e) {
+  lastModifierEvent = (e.ctrlKey || e.metaKey) ? { ctrlKey: e.ctrlKey, metaKey: e.metaKey } : null;
   const isOpen = omniSelectedIndex >= 0 || currentOmniItems.length > 0;
   if (!isOpen) return;
   if (e.key === 'ArrowDown') {
@@ -182,7 +185,7 @@ function handleOmniKeydown(e) {
     setOmniSelection(omniSelectedIndex - 1);
   } else if (e.key === 'Enter' && omniSelectedIndex >= 0) {
     e.preventDefault();
-    executeOmniItem(omniSelectedIndex);
+    executeOmniItem(omniSelectedIndex, e);
   } else if (e.key === 'Escape') {
     closeOmniSuggestions();
   }
@@ -210,6 +213,8 @@ function executeOmniItem(idx, event) {
 
 export function handleSearch(e) {
   if (e && e.preventDefault) e.preventDefault();
+  const modEvent = lastModifierEvent;
+  lastModifierEvent = null;
   const inputElem = document.getElementById('q');
   if (!inputElem) return;
 
@@ -262,8 +267,11 @@ export function handleSearch(e) {
   }
   if (prefix === 'add' && rawArgs) {
     const { text, prio } = parsePriority(rawArgs);
-    const todos = store.get('TODOS');
-    todos.push({ text, prio, done: false });
+    const id = (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function')
+      ? crypto.randomUUID()
+      : Date.now().toString(36) + Math.random().toString(36).slice(2, 9);
+    const todos = store.get('TODOS') || [];
+    todos.push({ id, text, prio, done: false });
     store.set('TODOS', todos);
     clearInput();
     showToast("Task Added");
@@ -278,14 +286,12 @@ export function handleSearch(e) {
     const mins = Math.min(180, Math.max(1, parseFloat(query) || 25));
     startCustomPomodoro(mins, "POMODORO");
     clearInput();
-    showToast(`🍅 ${mins}m Pomodoro Started`);
     return;
   }
   if (prefix === 'break') {
     const mins = Math.min(60, Math.max(1, parseFloat(query) || 5));
     startCustomPomodoro(mins, "BREAK");
     clearInput();
-    showToast(`☕ ${mins}m Break Started`);
     return;
   }
   if (prefix === 'cheat') {
@@ -305,8 +311,26 @@ export function handleSearch(e) {
     return;
   }
   if (prefix === 'b64' && rawArgs) {
-    let out = `Encoded: ${btoa(unescape(encodeURIComponent(rawArgs)))}`;
-    try { out += `\nDecoded: ${decodeURIComponent(escape(atob(rawArgs)))}`; } catch (err) { out += `\nDecoded: (invalid base64)`; }
+    const encodeUtf8Base64 = (s) => {
+      const bytes = new TextEncoder().encode(s);
+      let bin = '';
+      bytes.forEach(b => { bin += String.fromCharCode(b); });
+      return btoa(bin);
+    };
+    let out = `Encoded: ${encodeUtf8Base64(rawArgs)}`;
+    try {
+      const bin = atob(rawArgs.trim());
+      const bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
+      try {
+        const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+        out += `\nDecoded: ${text}`;
+      } catch {
+        const hexPreview = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join(' ');
+        out += `\nDecoded: (${bytes.length} binary bytes) ${hexPreview}`;
+      }
+    } catch (err) {
+      out += `\nDecoded: (invalid base64)`;
+    }
     showOverlay("BASE64 CODEC", out);
     return;
   }
@@ -322,12 +346,13 @@ export function handleSearch(e) {
   }
   if (prefix === 'jwt' && rawArgs) {
     try {
-      const segs = rawArgs.split('.');
+      const segs = rawArgs.trim().split('.');
       if (segs.length < 2) throw new Error('not a JWT');
       const decode = (s) => {
         const b64 = s.replace(/-/g, '+').replace(/_/g, '/');
         const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
-        return JSON.stringify(JSON.parse(decodeURIComponent(escape(atob(padded)))), null, 2);
+        const bytes = Uint8Array.from(atob(padded), c => c.charCodeAt(0));
+        return JSON.stringify(JSON.parse(new TextDecoder().decode(bytes)), null, 2);
       };
       showOverlay("JWT DECODER", `// HEADER:\n${decode(segs[0])}\n\n// PAYLOAD:\n${decode(segs[1])}`);
     } catch (err) {
@@ -375,6 +400,10 @@ export function handleSearch(e) {
       }
       if (Math.abs(ts) < 1e12) ts *= 1000;
       const d = new Date(ts);
+      if (Number.isNaN(d.getTime())) {
+        showOverlay("EPOCH ERROR", "Timestamp out of valid Date range.");
+        return;
+      }
       showOverlay(
         "EPOCH CONVERTER",
         `Input:  ${query}\nLocal:  ${d.toString()}\nUTC:    ${d.toUTCString()}\nISO:    ${d.toISOString()}`
@@ -383,12 +412,15 @@ export function handleSearch(e) {
     return;
   }
   if (prefix === 'hex' && rawArgs) {
-    const num = Number(rawArgs);
-    if (Number.isFinite(num) && rawArgs.trim() !== '') {
-      showOverlay("NUMBER BASE CONVERTER", `Decimal: ${num}\nHex:     0x${num.toString(16).toUpperCase()}\nBinary:  0b${num.toString(2)}\nOctal:   0o${num.toString(8)}`);
+    const trimmed = rawArgs.trim();
+    const num = Number(trimmed);
+    if (Number.isInteger(num) && trimmed !== '') {
+      const sign = num < 0 ? '-' : '';
+      const abs = Math.abs(num);
+      showOverlay("NUMBER BASE CONVERTER", `Decimal: ${num}\nHex:     ${sign}0x${abs.toString(16).toUpperCase()}\nBinary:  ${sign}0b${abs.toString(2)}\nOctal:   ${sign}0o${abs.toString(8)}`);
     } else {
-      const hexStr = Array.from(rawArgs).map(c => c.charCodeAt(0).toString(16).padStart(2, '0')).join(' ');
-      showOverlay("ASCII TO HEX", hexStr);
+      const hexStr = Array.from(new TextEncoder().encode(rawArgs), b => b.toString(16).padStart(2, '0')).join(' ');
+      showOverlay("UTF-8 TO HEX", hexStr);
     }
     return;
   }
@@ -457,7 +489,7 @@ export function handleSearch(e) {
   }
 
   inputElem.value = '';
-  openLink(targetUrl, undefined);
+  openLink(targetUrl, modEvent || undefined);
 }
 
 /**
@@ -465,6 +497,7 @@ export function handleSearch(e) {
  * Returns null when the input is not a pure arithmetic expression.
  */
 export function evaluateExpression(input) {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(String(input ?? '').trim())) return null;
   const expr = input.replace(/\^/g, '**');
   if (!/^[\d\s+\-*/().%*]+$/.test(expr)) return null;
   if (!/[+\-*/%]/.test(expr)) return null;
@@ -489,13 +522,12 @@ export function evaluateExpression(input) {
 
   function parseTerm() {
     let value = parseUnary();
-    while (peek() === '*' || peek() === '/' || peek() === '%' || peek() === '**') {
+    while (peek() === '*' || peek() === '/' || peek() === '%') {
       const op = next();
       const rhs = parseUnary();
       if (op === '*') value *= rhs;
       else if (op === '/') value /= rhs;
-      else if (op === '%') value %= rhs;
-      else value = Math.pow(value, rhs);
+      else value %= rhs;
     }
     return value;
   }
@@ -503,7 +535,16 @@ export function evaluateExpression(input) {
   function parseUnary() {
     if (peek() === '-') { next(); return -parseUnary(); }
     if (peek() === '+') { next(); return parseUnary(); }
-    return parsePrimary();
+    return parsePower();
+  }
+
+  function parsePower() {
+    const base = parsePrimary();
+    if (peek() === '**') {
+      next();
+      return Math.pow(base, parseUnary());
+    }
+    return base;
   }
 
   function parsePrimary() {

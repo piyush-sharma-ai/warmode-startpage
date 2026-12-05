@@ -31,13 +31,19 @@ function focusSearch(select = true) {
 }
 
 function handleKeydown(e) {
-  if ((e.metaKey || e.ctrlKey) && (e.code === 'KeyK' || e.key === 'k')) {
+  if ((e.metaKey || e.ctrlKey) && !e.altKey && (e.code === 'KeyK' || e.key === 'k' || e.key === 'K')) {
     e.preventDefault();
     focusSearch();
     return;
   }
 
-  if (e.altKey && !e.metaKey && !e.ctrlKey) {
+  const active = document.activeElement;
+  const tag = active ? active.tagName : '';
+  const isTyping = tag === 'INPUT' || tag === 'TEXTAREA' || (active && active.isContentEditable);
+  const isEmptySearch = active && active.id === 'q' && !active.value;
+  const isAltGraph = typeof e.getModifierState === 'function' && e.getModifierState('AltGraph');
+
+  if (e.altKey && !e.metaKey && !e.ctrlKey && !isAltGraph && (!isTyping || isEmptySearch)) {
     const handlers = {
       KeyZ: toggleZenMode,
       KeyP: togglePomodoro,
@@ -46,8 +52,8 @@ function handleKeydown(e) {
       KeyA: cycleAudio,
       KeyB: toggleBreathing,
       KeyT: cycleTheme,
-      KeyL: toggleDarkMode,       // Alt+L (Alt+D conflicts with browser address bar on Windows)
-      KeyG: toggleEditMode,       // Alt+G (Alt+E conflicts with browser Edit menu on Windows)
+      KeyL: toggleDarkMode,       // Alt+L / Option+L (Alt+D conflicts with browser address bar)
+      KeyG: toggleEditMode,       // Alt+G / Option+G (Alt+E conflicts with browser Edit menu)
       KeyK: toggleShortcutsModal,
     };
     const handler = handlers[e.code];
@@ -69,11 +75,9 @@ function handleKeydown(e) {
     closeShortcutsModal();
     const sp = document.getElementById('scratchpad-wrap');
     if (sp) sp.classList.remove('show');
+    return;
   }
 
-  const active = document.activeElement;
-  const tag = active ? active.tagName : '';
-  const isTyping = tag === 'INPUT' || tag === 'TEXTAREA' || (active && active.isContentEditable);
   if (e.key === '/' && !isTyping) {
     e.preventDefault();
     focusSearch(false);
@@ -90,8 +94,10 @@ function handleClick(e) {
   const insideGmailModal = gmailModal && gmailModal.contains(target);
   if (!insideDock && !insideGmailModal) closeGmailMenu();
 
+  const shortcutsModal = document.getElementById('shortcuts-modal');
+  const insideShortcutsAction = shortcutsModal && target !== shortcutsModal && shortcutsModal.contains(target);
   const searchArea = document.getElementById('search-area');
-  if (!searchArea || !searchArea.contains(target)) {
+  if ((!searchArea || !searchArea.contains(target)) && !insideShortcutsAction) {
     closeCheatOverlay();
     closeOmniSuggestions();
   }

@@ -162,6 +162,8 @@ export function cycleAudio() {
       // If Web Audio is unavailable, still allow cycling the saved preference.
       audioModeIndex = (audioModeIndex + 1) % AUDIO_MODES.length;
       try { localStorage.setItem(STORAGE_KEY, String(audioModeIndex)); } catch (e) {}
+      updateAudioBadge();
+      return;
     }
     updateAudioBadge();
     showToast(`Focus Audio: ${AUDIO_MODES[audioModeIndex]}`);
@@ -188,8 +190,10 @@ export function toggleAudio() {
 function updateAudioBadge() {
   const badge = document.getElementById('audio-status');
   if (!badge) return;
+  const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || '');
+  const shortcut = isMac ? '⌥A' : 'Alt+A';
   const suffix = audioModeIndex > 0 && !isAudioPlaying ? ' (paused)' : '';
-  badge.innerHTML = `🎧 ${AUDIO_MODES[audioModeIndex]}${suffix} <kbd data-k="A">⌥A</kbd>`;
+  badge.innerHTML = `🎧 ${AUDIO_MODES[audioModeIndex]}${suffix} <kbd data-k="A">${shortcut}</kbd>`;
   // "playing" reflects actual audio output, not the saved preference.
   badge.classList.toggle('playing', isAudioPlaying);
   badge.setAttribute('aria-pressed', String(isAudioPlaying));

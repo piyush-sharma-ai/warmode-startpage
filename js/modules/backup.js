@@ -40,6 +40,21 @@ const RAW_STRING_KEYS = new Set([
   'warmode_theme',
 ]);
 
+/** Raw keys whose semantic value is a string (even if the text looks like "2026" or "true"). */
+const RAW_TEXT_KEYS = new Set([
+  'warmode_zen',
+  'warmode_dark',
+  'warmode_theme_id',
+  'warmode_habit_date',
+  'warmode_favicon_mode',
+  'warmode_link_mode',
+  'warmode_hero_greet',
+  'warmode_hero_sub',
+  'warmode_prompt_user',
+  'warmode_prompt_path',
+  'warmode_prompt_hash',
+]);
+
 function collectPomoCounterKeys() {
   const keys = [];
   for (let i = 0; i < localStorage.length; i++) {
@@ -145,6 +160,62 @@ function sanitizeGmails(gmails) {
         ? (isSafeUrl(g.url) ? normalizeUrl(g.url) : '')
         : '',
     }));
+}
+
+function sanitizeTodos(todos) {
+  if (!Array.isArray(todos)) return [];
+  return todos
+    .filter((t) => t && typeof t === 'object' && typeof t.text === 'string')
+    .map((t) => ({
+      ...(typeof t.id === 'string' && t.id ? { id: t.id } : {}),
+      text: t.text,
+      ...(['h', 'm', 'l'].includes(t.prio) ? { prio: t.prio } : {}),
+      done: Boolean(t.done),
+    }));
+}
+
+function sanitizeHabits(habits) {
+  if (!Array.isArray(habits)) return [];
+  return habits
+    .filter((h) => h && typeof h === 'object' && typeof h.text === 'string')
+    .map((h) => ({
+      ...(typeof h.id === 'string' && h.id ? { id: h.id } : {}),
+      text: h.text,
+      done: Boolean(h.done),
+    }));
+}
+
+function sanitizeSnippets(snippets) {
+  if (!Array.isArray(snippets)) return [];
+  return snippets
+    .filter((s) => s && typeof s === 'object' && typeof s.code === 'string')
+    .map((s) => ({
+      ...(typeof s.id === 'string' && s.id ? { id: s.id } : {}),
+      title: typeof s.title === 'string' && s.title ? s.title : 'Snippet',
+      code: s.code,
+    }));
+}
+
+function sanitizeQuickTools(tools) {
+  if (!Array.isArray(tools)) return [];
+  return tools
+    .filter((t) => t && typeof t === 'object' && typeof t.label === 'string' && typeof t.cmd === 'string')
+    .map((t) => ({
+      label: t.label,
+      mode: t.mode === 'fill' ? 'fill' : 'run',
+      cmd: t.cmd,
+    }));
+}
+
+function sanitizeStringMap(obj) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return {};
+  const out = {};
+  Object.entries(obj).forEach(([k, v]) => {
+    if (typeof k === 'string' && v !== null && v !== undefined) {
+      out[k] = String(v);
+    }
+  });
+  return out;
 }
 
 function validateSection(key, value) {
@@ -267,6 +338,17 @@ export function importBackup(text) {
       return;
     }
 
+    if (RAW_TEXT_KEYS.has(key)) {
+      if (typeof parsed === 'string') {
+        toStore[key] = parsed;
+      } else if (typeof parsed === 'number' || typeof parsed === 'boolean') {
+        toStore[key] = rawVal;
+      } else {
+        warnings.push(key);
+      }
+      return;
+    }
+
     if (key === STORAGE_KEYS.BOOKMARKS) {
       if (!Array.isArray(parsed)) { warnings.push(key); return; }
       toStore[key] = JSON.stringify(sanitizeBookmarks(parsed));
@@ -280,6 +362,31 @@ export function importBackup(text) {
     if (key === STORAGE_KEYS.GMAILS) {
       if (!Array.isArray(parsed)) { warnings.push(key); return; }
       toStore[key] = JSON.stringify(sanitizeGmails(parsed));
+      return;
+    }
+    if (key === STORAGE_KEYS.TODOS) {
+      if (!Array.isArray(parsed)) { warnings.push(key); return; }
+      toStore[key] = JSON.stringify(sanitizeTodos(parsed));
+      return;
+    }
+    if (key === STORAGE_KEYS.HABITS) {
+      if (!Array.isArray(parsed)) { warnings.push(key); return; }
+      toStore[key] = JSON.stringify(sanitizeHabits(parsed));
+      return;
+    }
+    if (key === STORAGE_KEYS.SNIPPETS) {
+      if (!Array.isArray(parsed)) { warnings.push(key); return; }
+      toStore[key] = JSON.stringify(sanitizeSnippets(parsed));
+      return;
+    }
+    if (key === STORAGE_KEYS.QUICK_TOOLS) {
+      if (!Array.isArray(parsed)) { warnings.push(key); return; }
+      toStore[key] = JSON.stringify(sanitizeQuickTools(parsed));
+      return;
+    }
+    if (key === STORAGE_KEYS.CHEATS || key === STORAGE_KEYS.VARS) {
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) { warnings.push(key); return; }
+      toStore[key] = JSON.stringify(sanitizeStringMap(parsed));
       return;
     }
 
@@ -317,6 +424,7 @@ export function importAllData(e) {
 
   const reader = new FileReader();
   reader.onload = (ev) => {
+    input.value = '';
     const result = importBackup(ev.target.result);
     if (result.ok) {
       const msg = result.warnings.length
@@ -328,6 +436,9 @@ export function importAllData(e) {
       showToast('Import failed: ' + result.reason);
     }
   };
-  reader.onerror = () => showToast('Could not read backup file');
+  reader.onerror = () => {
+    input.value = '';
+    showToast('Could not read backup file');
+  };
   reader.readAsText(file);
 }

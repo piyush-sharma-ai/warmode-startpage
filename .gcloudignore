@@ -1,0 +1,13 @@
+.git
+.git/
+.gitignore
+.gitattributes
+.DS_Store
+README.md
+DESIGN.md
+LICENSE
+package.json
+manifest.json
+Cached Theme.pak
+terminal/
+tools/
