@@ -21,84 +21,84 @@
   /* WarMode originals
      ----------------- */
 
-  /* Ember — Warm charcoal with a muted ember accent. The original WarMode palette. */
+  /* Ember — Warm charcoal with a softened ember accent. The original WarMode palette. */
   [data-theme='agni'] {
     --color-background: #14100E;
-    --color-surface: #1C1714;
-    --color-surface-elevated: #241D19;
-    --color-surface-overlay: #2C241E;
-    --color-text-primary: #C4BBB5;
-    --color-text-secondary: #94897E;
-    --color-border: #332A24;
-    --color-border-hover: #665D57;
-    --color-primary: #E08238;
-    --color-primary-hover: #D69664;
+    --color-surface: #1D1714;
+    --color-surface-elevated: #251E1A;
+    --color-surface-overlay: #2E2520;
+    --color-text-primary: #C6BDB7;
+    --color-text-secondary: #968B80;
+    --color-border: #382E28;
+    --color-border-hover: #6B615A;
+    --color-primary: #D88444;
+    --color-primary-hover: #E59B62;
     --color-secondary: #7FB98A;
-    --color-secondary-hover: #94BA97;
+    --color-secondary-hover: #95C89E;
     --color-success: #7FB98A;
-    --color-warning: #D9A24A;
-    --color-error: #D97070;
+    --color-warning: #D6A14E;
+    --color-error: #D57676;
     --color-backdrop: rgba(20, 16, 14, 0.8);
   }
 
   /* Deep Ocean — Deep navy with a soft cyan accent — cool and expansive. */
   [data-theme='sagar'] {
-    --color-background: #0A1219;
-    --color-surface: #101B24;
-    --color-surface-elevated: #16232E;
-    --color-surface-overlay: #1C2B38;
-    --color-text-primary: #B4BEC6;
-    --color-text-secondary: #7B8F9E;
-    --color-border: #1E3040;
-    --color-border-hover: #52626F;
-    --color-primary: #64A4C3;
-    --color-primary-hover: #80ADC4;
-    --color-secondary: #6FBF9B;
-    --color-secondary-hover: #84BFA8;
-    --color-success: #6FBF9B;
-    --color-warning: #D8B26A;
-    --color-error: #DB7F7F;
-    --color-backdrop: rgba(10, 18, 25, 0.8);
+    --color-background: #0C141C;
+    --color-surface: #121E28;
+    --color-surface-elevated: #182734;
+    --color-surface-overlay: #1F3040;
+    --color-text-primary: #B8C2CA;
+    --color-text-secondary: #8094A3;
+    --color-border: #243748;
+    --color-border-hover: #566878;
+    --color-primary: #6BA7C4;
+    --color-primary-hover: #86BAD3;
+    --color-secondary: #72BF9D;
+    --color-secondary-hover: #8ACBB0;
+    --color-success: #72BF9D;
+    --color-warning: #D4B06D;
+    --color-error: #D68282;
+    --color-backdrop: rgba(12, 20, 28, 0.8);
   }
 
   /* Forest Moss — Dark forest green with sage accents — grounded and organic. */
   [data-theme='van'] {
-    --color-background: #0B120C;
-    --color-surface: #111A12;
-    --color-surface-elevated: #182318;
-    --color-surface-overlay: #1F2C20;
-    --color-text-primary: #B6BFB7;
-    --color-text-secondary: #7D8F81;
-    --color-border: #243528;
-    --color-border-hover: #57655A;
-    --color-primary: #78A57A;
-    --color-primary-hover: #8EAE8F;
-    --color-secondary: #7FBE8C;
-    --color-secondary-hover: #90BE99;
-    --color-success: #7FBE8C;
-    --color-warning: #D3B36B;
-    --color-error: #D97F7F;
-    --color-backdrop: rgba(11, 18, 12, 0.8);
+    --color-background: #0D140E;
+    --color-surface: #131D15;
+    --color-surface-elevated: #1A271C;
+    --color-surface-overlay: #213023;
+    --color-text-primary: #BAC3BB;
+    --color-text-secondary: #829486;
+    --color-border: #283A2C;
+    --color-border-hover: #5A6B5D;
+    --color-primary: #7CA97E;
+    --color-primary-hover: #93BC95;
+    --color-secondary: #82BE8F;
+    --color-secondary-hover: #97CBA2;
+    --color-success: #82BE8F;
+    --color-warning: #D1B26E;
+    --color-error: #D68282;
+    --color-backdrop: rgba(13, 20, 14, 0.8);
   }
 
   /* Cosmic Ether — Indigo-violet dusk with a soft lilac accent — quiet and spacious. */
   [data-theme='akasha'] {
-    --color-background: #100D18;
-    --color-surface: #171326;
-    --color-surface-elevated: #1E1930;
-    --color-surface-overlay: #252039;
-    --color-text-primary: #BEB8C9;
-    --color-text-secondary: #8F84A7;
-    --color-border: #2B2442;
-    --color-border-hover: #5E5871;
-    --color-primary: #9C8FD6;
-    --color-primary-hover: #A89DD1;
-    --color-secondary: #7FBFA0;
-    --color-secondary-hover: #92BDAC;
-    --color-success: #7FBFA0;
-    --color-warning: #D5AE72;
-    --color-error: #D97C92;
-    --color-backdrop: rgba(16, 13, 24, 0.8);
+    --color-background: #120F1B;
+    --color-surface: #191528;
+    --color-surface-elevated: #211C33;
+    --color-surface-overlay: #28233E;
+    --color-text-primary: #C2BCD0;
+    --color-text-secondary: #9287AA;
+    --color-border: #302949;
+    --color-border-hover: #625C76;
+    --color-primary: #A093D8;
+    --color-primary-hover: #B4A8E4;
+    --color-secondary: #82C0A2;
+    --color-secondary-hover: #96CCB3;
+    --color-success: #82C0A2;
+    --color-warning: #D3AE74;
+    --color-error: #D68095;
+    --color-backdrop: rgba(18, 15, 27, 0.8);
   }
 
   /* Nordic Frost — Slate grey with pale ice blue — overcast and still. */
@@ -106,59 +106,59 @@
     --color-background: #1B2027;
     --color-surface: #222831;
     --color-surface-elevated: #2A313B;
-    --color-surface-overlay: #323A45;
+    --color-surface-overlay: #333B47;
     --color-text-primary: #C6CBD1;
     --color-text-secondary: #8F9AA8;
-    --color-border: #333D49;
+    --color-border: #353F4C;
     --color-border-hover: #666F79;
     --color-primary: #93ACC1;
-    --color-primary-hover: #A5B7C7;
+    --color-primary-hover: #A9BED0;
     --color-secondary: #8FBF9F;
-    --color-secondary-hover: #A0C3AE;
+    --color-secondary-hover: #A3CCB2;
     --color-success: #8FBF9F;
-    --color-warning: #D6BE86;
-    --color-error: #D98A8A;
+    --color-warning: #D4BC86;
+    --color-error: #D68A8A;
     --color-backdrop: rgba(27, 32, 39, 0.8);
   }
 
   /* Misty Pine — Deep teal-green with jade — damp forest air at dawn. */
   [data-theme='aranya'] {
-    --color-background: #0B1413;
-    --color-surface: #111C1A;
-    --color-surface-elevated: #172422;
-    --color-surface-overlay: #1D2C29;
-    --color-text-primary: #B4C1BD;
-    --color-text-secondary: #78918A;
-    --color-border: #20332F;
-    --color-border-hover: #546561;
-    --color-primary: #6CA799;
-    --color-primary-hover: #85B0A6;
-    --color-secondary: #7FC49B;
-    --color-secondary-hover: #8FC3A5;
-    --color-success: #7FC49B;
-    --color-warning: #D2B273;
-    --color-error: #D98282;
-    --color-backdrop: rgba(11, 20, 19, 0.8);
+    --color-background: #0D1615;
+    --color-surface: #131F1D;
+    --color-surface-elevated: #1A2926;
+    --color-surface-overlay: #21322F;
+    --color-text-primary: #B8C4C0;
+    --color-text-secondary: #7D958E;
+    --color-border: #253A36;
+    --color-border-hover: #586A66;
+    --color-primary: #72AB9E;
+    --color-primary-hover: #8BC0B4;
+    --color-secondary: #82C39D;
+    --color-secondary-hover: #97CFAF;
+    --color-success: #82C39D;
+    --color-warning: #D0B175;
+    --color-error: #D68585;
+    --color-backdrop: rgba(13, 22, 21, 0.8);
   }
 
   /* Calm Dark — Neutral warm charcoal with dusty blue. The house neutral. */
   [data-theme='calm'] {
-    --color-background: #12161B;
-    --color-surface: #191E25;
-    --color-surface-elevated: #20262E;
-    --color-surface-overlay: #272E38;
-    --color-text-primary: #B8C2CD;
-    --color-text-secondary: #87909C;
-    --color-border: #262D37;
-    --color-border-hover: #59616C;
-    --color-primary: #7DA4C2;
-    --color-primary-hover: #92AEC6;
+    --color-background: #13171D;
+    --color-surface: #1A2028;
+    --color-surface-elevated: #222932;
+    --color-surface-overlay: #29313C;
+    --color-text-primary: #BCC5D0;
+    --color-text-secondary: #8993A0;
+    --color-border: #2B333E;
+    --color-border-hover: #5C6570;
+    --color-primary: #82A8C6;
+    --color-primary-hover: #9ABBD5;
     --color-secondary: #86B893;
-    --color-secondary-hover: #95BBA4;
+    --color-secondary-hover: #9BC7A7;
     --color-success: #86B893;
     --color-warning: #CBA96E;
     --color-error: #CB8585;
-    --color-backdrop: rgba(18, 22, 27, 0.8);
+    --color-backdrop: rgba(19, 23, 29, 0.8);
   }
 
   /* Premium dark presets
@@ -166,224 +166,284 @@
 
   /* HackTheBox — Near-black with a softened lime accent — the HTB green, dialled back. */
   [data-theme='htb'] {
-    --color-background: #0D1117;
-    --color-surface: #141A22;
-    --color-surface-elevated: #1B222B;
-    --color-surface-overlay: #222A34;
-    --color-text-primary: #B6BDC6;
-    --color-text-secondary: #818E9B;
-    --color-border: #242D38;
-    --color-border-hover: #575F6A;
-    --color-primary: #80A74E;
-    --color-primary-hover: #93AF78;
+    --color-background: #0E131A;
+    --color-surface: #151C25;
+    --color-surface-elevated: #1C2430;
+    --color-surface-overlay: #232D3B;
+    --color-text-primary: #BAC1CA;
+    --color-text-secondary: #84919E;
+    --color-border: #27313E;
+    --color-border-hover: #5A636E;
+    --color-primary: #86AC54;
+    --color-primary-hover: #9CBF6E;
     --color-secondary: #8FCB7A;
-    --color-secondary-hover: #9BC791;
+    --color-secondary-hover: #A4D594;
     --color-success: #8FCB7A;
-    --color-warning: #D8B45E;
-    --color-error: #DB7A7A;
-    --color-backdrop: rgba(13, 17, 23, 0.8);
+    --color-warning: #D6B462;
+    --color-error: #D77E7E;
+    --color-backdrop: rgba(14, 19, 26, 0.8);
   }
 
   /* Catppuccin — Mocha: purple-navy with pastel mauve. Soft, low-glare, beloved. */
   [data-theme='catppuccin'] {
     --color-background: #1E1E2E;
-    --color-surface: #282838;
-    --color-surface-elevated: #313244;
-    --color-surface-overlay: #3B3B4D;
-    --color-text-primary: #C1CAE7;
-    --color-text-secondary: #9699B1;
-    --color-border: #3A3A4E;
-    --color-border-hover: #696C84;
-    --color-primary: #BF9CE9;
-    --color-primary-hover: #C0ACE8;
-    --color-secondary: #A6E3A1;
-    --color-secondary-hover: #AEDCB6;
-    --color-success: #A6E3A1;
-    --color-warning: #F9E2AF;
-    --color-error: #F38BA8;
+    --color-surface: #262637;
+    --color-surface-elevated: #2F3043;
+    --color-surface-overlay: #393A4F;
+    --color-text-primary: #C4CCE8;
+    --color-text-secondary: #989BB4;
+    --color-border: #3B3C52;
+    --color-border-hover: #6C6F88;
+    --color-primary: #BC9DE4;
+    --color-primary-hover: #CCB3ED;
+    --color-secondary: #A2DBA0;
+    --color-secondary-hover: #B6E3B4;
+    --color-success: #A2DBA0;
+    --color-warning: #EAD29E;
+    --color-error: #E58CA5;
     --color-backdrop: rgba(30, 30, 46, 0.8);
   }
 
-  /* GitHub — GitHub Dark: neutral slate with the familiar accessible blue. */
+  /* GitHub — GitHub Dark: neutral slate with a softened accessible blue. */
   [data-theme='github'] {
-    --color-background: #0D1117;
+    --color-background: #0E1218;
     --color-surface: #161B22;
-    --color-surface-elevated: #1C2128;
-    --color-surface-overlay: #21262D;
-    --color-text-primary: #B7BDC3;
-    --color-text-secondary: #858D97;
+    --color-surface-elevated: #1D232B;
+    --color-surface-overlay: #242B34;
+    --color-text-primary: #BBC1C8;
+    --color-text-secondary: #87909B;
     --color-border: #30363D;
-    --color-border-hover: #5F656C;
-    --color-primary: #559FF3;
-    --color-primary-hover: #77AAE2;
-    --color-secondary: #3FB950;
-    --color-secondary-hover: #63BA72;
-    --color-success: #3FB950;
-    --color-warning: #D29922;
-    --color-error: #F85149;
-    --color-backdrop: rgba(13, 17, 23, 0.8);
+    --color-border-hover: #606770;
+    --color-primary: #63A3EB;
+    --color-primary-hover: #80B6F1;
+    --color-secondary: #58B868;
+    --color-secondary-hover: #73C781;
+    --color-success: #58B868;
+    --color-warning: #CFA044;
+    --color-error: #E06E68;
+    --color-backdrop: rgba(14, 18, 24, 0.8);
   }
 
-  /* VS Code — Dark+ : neutral graphite with the editor focus blue. */
+  /* VS Code — Dark+ : neutral graphite with a calm editor blue. */
   [data-theme='vscode'] {
-    --color-background: #1A1A1A;
-    --color-surface: #212121;
-    --color-surface-elevated: #282828;
-    --color-surface-overlay: #2E2E2E;
-    --color-text-primary: #C4C4C4;
-    --color-text-secondary: #929292;
-    --color-border: #333333;
-    --color-border-hover: #666666;
-    --color-primary: #4FA7F4;
-    --color-primary-hover: #78B1E3;
+    --color-background: #1A1A1D;
+    --color-surface: #222226;
+    --color-surface-elevated: #2A2A2F;
+    --color-surface-overlay: #323238;
+    --color-text-primary: #C4C5C9;
+    --color-text-secondary: #92949A;
+    --color-border: #36363D;
+    --color-border-hover: #686870;
+    --color-primary: #5DA7E8;
+    --color-primary-hover: #7DBAEF;
     --color-secondary: #8FBF7F;
-    --color-secondary-hover: #9FC094;
+    --color-secondary-hover: #A4CC97;
     --color-success: #8FBF7F;
-    --color-warning: #D6B75E;
-    --color-error: #E88A7A;
-    --color-backdrop: rgba(26, 26, 26, 0.8);
+    --color-warning: #D4B662;
+    --color-error: #DF8A7C;
+    --color-backdrop: rgba(26, 26, 29, 0.8);
   }
 
   /* Nord — Arctic slate blue-grey. Cool, flat, and famously restful. */
   [data-theme='nord'] {
     --color-background: #2E3440;
-    --color-surface: #3B4252;
-    --color-surface-elevated: #434C5E;
-    --color-surface-overlay: #4C566A;
-    --color-text-primary: #E3E7EC;
-    --color-text-secondary: #AEB6C4;
-    --color-border: #4C566A;
-    --color-border-hover: #818998;
-    --color-primary: #A5D0DC;
-    --color-primary-hover: #BBD8E2;
-    --color-secondary: #A3BE8C;
-    --color-secondary-hover: #B6CAA9;
-    --color-success: #A3BE8C;
-    --color-warning: #EBCB8B;
-    --color-error: #D08C93;
+    --color-surface: #383F4E;
+    --color-surface-elevated: #41495A;
+    --color-surface-overlay: #4C5569;
+    --color-text-primary: #DCE1E8;
+    --color-text-secondary: #ABB3C2;
+    --color-border: #485266;
+    --color-border-hover: #7D8696;
+    --color-primary: #9ECBD8;
+    --color-primary-hover: #B4D8E3;
+    --color-secondary: #A1BD8B;
+    --color-secondary-hover: #B3CAA1;
+    --color-success: #A1BD8B;
+    --color-warning: #E2C488;
+    --color-error: #CE8C93;
     --color-backdrop: rgba(46, 52, 64, 0.8);
   }
 
   /* Claude — Warm near-black with terracotta. Paper-and-ink warmth. */
   [data-theme='claude'] {
     --color-background: #1F1E1D;
-    --color-surface: #262523;
-    --color-surface-elevated: #2E2C2A;
-    --color-surface-overlay: #363432;
-    --color-text-primary: #CBC9C4;
-    --color-text-secondary: #9A958F;
-    --color-border: #37342F;
-    --color-border-hover: #6B6863;
-    --color-primary: #D98E6E;
-    --color-primary-hover: #D4A38C;
+    --color-surface: #272523;
+    --color-surface-elevated: #302D2B;
+    --color-surface-overlay: #393634;
+    --color-text-primary: #CCCAC4;
+    --color-text-secondary: #9B9690;
+    --color-border: #3A3631;
+    --color-border-hover: #6D6A64;
+    --color-primary: #D48E70;
+    --color-primary-hover: #E0A48A;
     --color-secondary: #8FAF96;
-    --color-secondary-hover: #A1B7A4;
+    --color-secondary-hover: #A4BFA9;
     --color-success: #8FAF96;
-    --color-warning: #D2A469;
-    --color-error: #CE8375;
+    --color-warning: #D0A46B;
+    --color-error: #CE8577;
     --color-backdrop: rgba(31, 30, 29, 0.8);
   }
 
   /* ChatGPT — Neutral graphite with a muted brand green. */
   [data-theme='chatgpt'] {
-    --color-background: #1E1E1E;
-    --color-surface: #252525;
-    --color-surface-elevated: #2C2C2C;
-    --color-surface-overlay: #333333;
-    --color-text-primary: #C9C9C9;
-    --color-text-secondary: #969696;
-    --color-border: #333A38;
-    --color-border-hover: #686C6B;
-    --color-primary: #4FB799;
-    --color-primary-hover: #7ABDAA;
-    --color-secondary: #5FBF9A;
-    --color-secondary-hover: #7FC2A8;
-    --color-success: #5FBF9A;
-    --color-warning: #D3A45C;
-    --color-error: #DB7C7C;
-    --color-backdrop: rgba(30, 30, 30, 0.8);
+    --color-background: #1E1F20;
+    --color-surface: #262728;
+    --color-surface-elevated: #2E3031;
+    --color-surface-overlay: #37393A;
+    --color-text-primary: #C8C9CA;
+    --color-text-secondary: #95989A;
+    --color-border: #363C3B;
+    --color-border-hover: #686E6D;
+    --color-primary: #57B59A;
+    --color-primary-hover: #74C5AE;
+    --color-secondary: #65BE9B;
+    --color-secondary-hover: #81CCB0;
+    --color-success: #65BE9B;
+    --color-warning: #D1A460;
+    --color-error: #D88080;
+    --color-backdrop: rgba(30, 31, 32, 0.8);
   }
 
   /* Atom — One Dark: blue-grey with a calm sky accent. */
   [data-theme='atom'] {
     --color-background: #1B1D21;
-    --color-surface: #22252A;
-    --color-surface-elevated: #282C34;
-    --color-surface-overlay: #2F343D;
+    --color-surface: #23262C;
+    --color-surface-elevated: #2A2E36;
+    --color-surface-overlay: #323740;
     --color-text-primary: #C1C9D0;
-    --color-text-secondary: #8B95A3;
-    --color-border: #2F343D;
-    --color-border-hover: #626870;
-    --color-primary: #79AADD;
-    --color-primary-hover: #92B5D8;
-    --color-secondary: #98C379;
-    --color-secondary-hover: #A4C593;
-    --color-success: #98C379;
-    --color-warning: #E5C07B;
-    --color-error: #E06C75;
+    --color-text-secondary: #8D97A5;
+    --color-border: #333842;
+    --color-border-hover: #646A73;
+    --color-primary: #7AA9DA;
+    --color-primary-hover: #94BBE3;
+    --color-secondary: #96C179;
+    --color-secondary-hover: #A9CD91;
+    --color-success: #96C179;
+    --color-warning: #DEC080;
+    --color-error: #D9747C;
     --color-backdrop: rgba(27, 29, 33, 0.8);
   }
 
   /* Athena OS — Purple-black with soft violet. Security-distro drama, restrained. */
   [data-theme='athena'] {
-    --color-background: #0F0D14;
-    --color-surface: #16131E;
-    --color-surface-elevated: #1D1928;
-    --color-surface-overlay: #251F31;
-    --color-text-primary: #BCB9C3;
-    --color-text-secondary: #8C8599;
-    --color-border: #2A2438;
-    --color-border-hover: #5D5869;
-    --color-primary: #A28CD2;
-    --color-primary-hover: #AB9CCD;
-    --color-secondary: #7BC49A;
-    --color-secondary-hover: #8EC1A6;
-    --color-success: #7BC49A;
-    --color-warning: #D4A85C;
-    --color-error: #D2687A;
-    --color-backdrop: rgba(15, 13, 20, 0.8);
+    --color-background: #110F17;
+    --color-surface: #181522;
+    --color-surface-elevated: #201C2C;
+    --color-surface-overlay: #282336;
+    --color-text-primary: #C0BDC7;
+    --color-text-secondary: #8E879C;
+    --color-border: #2F2840;
+    --color-border-hover: #605B6D;
+    --color-primary: #A38FD1;
+    --color-primary-hover: #B6A5DC;
+    --color-secondary: #7EC39B;
+    --color-secondary-hover: #95CEAE;
+    --color-success: #7EC39B;
+    --color-warning: #D2A860;
+    --color-error: #CF7081;
+    --color-backdrop: rgba(17, 15, 23, 0.8);
   }
 
-  /* Kali Linux — Near-black with Kali blue. Terminal heritage, modern calm. */
+  /* Kali Linux — Near-black with softened Kali blue. Terminal heritage, modern calm. */
   [data-theme='kali'] {
-    --color-background: #0A0E14;
-    --color-surface: #101720;
-    --color-surface-elevated: #16202B;
-    --color-surface-overlay: #1C2733;
-    --color-text-primary: #B4BBC3;
-    --color-text-secondary: #818B9B;
-    --color-border: #1E2A38;
-    --color-border-hover: #525D69;
-    --color-primary: #5A98FB;
-    --color-primary-hover: #7AA4E7;
-    --color-secondary: #6FCB8E;
-    --color-secondary-hover: #84C69E;
-    --color-success: #6FCB8E;
-    --color-warning: #D9B45E;
-    --color-error: #DB7A7A;
-    --color-backdrop: rgba(10, 14, 20, 0.8);
+    --color-background: #0D1218;
+    --color-surface: #131B24;
+    --color-surface-elevated: #1A2430;
+    --color-surface-overlay: #212D3C;
+    --color-text-primary: #B8BFC7;
+    --color-text-secondary: #848E9E;
+    --color-border: #243140;
+    --color-border-hover: #56616E;
+    --color-primary: #669CEB;
+    --color-primary-hover: #83B1F2;
+    --color-secondary: #74C891;
+    --color-secondary-hover: #8DD4A6;
+    --color-success: #74C891;
+    --color-warning: #D6B462;
+    --color-error: #D87F7F;
+    --color-backdrop: rgba(13, 18, 24, 0.8);
   }
 
-  /* Light mode
-     ---------- */
+  /* Light mode — Eye-care low-glare palettes (zero pure #FFFFFF)
+     ------------------------------------------------------------ */
 
-  /* Daylight — Light mode: soft paper white with ink text. Used when Dark Mode is off. */
+  /* Daylight — Warm Paper: soft alabaster & parchment, zero harsh glare. */
   [data-theme='daylight'] {
-    --color-background: #F6F7F9;
-    --color-surface: #FFFFFF;
-    --color-surface-elevated: #FFFFFF;
-    --color-surface-overlay: #EEF1F5;
-    --color-text-primary: #2E3136;
-    --color-text-secondary: #616B78;
-    --color-border: #DCE1E8;
-    --color-border-hover: #B0B5BC;
-    --color-primary: #3068C6;
-    --color-primary-hover: #2F589B;
-    --color-secondary: #1A7F37;
-    --color-secondary-hover: #206837;
-    --color-success: #1A7F37;
-    --color-warning: #8A6100;
-    --color-error: #B32D24;
-    --color-backdrop: rgba(31, 35, 40, 0.32);
+    --color-background: #E8E1D3;
+    --color-surface: #F1ECE2;
+    --color-surface-elevated: #F5F1E8;
+    --color-surface-overlay: #DFD7C8;
+    --color-text-primary: #2A2621;
+    --color-text-secondary: #5C5549;
+    --color-border: #CFC6B6;
+    --color-border-hover: #ABA08E;
+    --color-primary: #2B5D9B;
+    --color-primary-hover: #224B7E;
+    --color-secondary: #266D45;
+    --color-secondary-hover: #1E5837;
+    --color-success: #266D45;
+    --color-warning: #8F5A00;
+    --color-error: #A83430;
+    --color-backdrop: rgba(42, 38, 33, 0.36);
+  }
+
+  /* Warm Linen — Sepia-toned e-ink paper for ultra-low blue-light strain. */
+  [data-theme='linen'] {
+    --color-background: #EAE0CC;
+    --color-surface: #F3EADA;
+    --color-surface-elevated: #F7F0E2;
+    --color-surface-overlay: #E0D3BB;
+    --color-text-primary: #2E251B;
+    --color-text-secondary: #665643;
+    --color-border: #D2C3A9;
+    --color-border-hover: #AE9B7D;
+    --color-primary: #9E4D1F;
+    --color-primary-hover: #813D17;
+    --color-secondary: #2F6E49;
+    --color-secondary-hover: #245739;
+    --color-success: #2F6E49;
+    --color-warning: #8E5D08;
+    --color-error: #A83832;
+    --color-backdrop: rgba(46, 37, 27, 0.36);
+  }
+
+  /* Soft Sage — Muted botanical mist paper, restful and organic. */
+  [data-theme='sage'] {
+    --color-background: #DCE3DC;
+    --color-surface: #E7ECE7;
+    --color-surface-elevated: #EDF1ED;
+    --color-surface-overlay: #CFD8CF;
+    --color-text-primary: #1F2922;
+    --color-text-secondary: #4F5E53;
+    --color-border: #C1CCC1;
+    --color-border-hover: #96A696;
+    --color-primary: #2B6B56;
+    --color-primary-hover: #205443;
+    --color-secondary: #256B45;
+    --color-secondary-hover: #1C5436;
+    --color-success: #256B45;
+    --color-warning: #865B0B;
+    --color-error: #A43838;
+    --color-backdrop: rgba(31, 41, 34, 0.34);
+  }
+
+  /* Arctic Mist — Soft cool-slate daylight, never blinding white. */
+  [data-theme='frost'] {
+    --color-background: #DCE2EA;
+    --color-surface: #E7ECF2;
+    --color-surface-elevated: #EDF1F6;
+    --color-surface-overlay: #CED6E1;
+    --color-text-primary: #202733;
+    --color-text-secondary: #515D6E;
+    --color-border: #C4CDD9;
+    --color-border-hover: #98A5B8;
+    --color-primary: #2C5FA8;
+    --color-primary-hover: #224B87;
+    --color-secondary: #236E4A;
+    --color-secondary-hover: #1A573A;
+    --color-success: #236E4A;
+    --color-warning: #8B5D0A;
+    --color-error: #A8363B;
+    --color-backdrop: rgba(32, 39, 51, 0.34);
   }
 }

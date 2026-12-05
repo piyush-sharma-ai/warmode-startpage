@@ -51,8 +51,9 @@ Everything runs in the browser. User data is stored in the browser's `localStora
 - Box breathing pacer (4-4-4-4)
 
 **Appearance & customization**
-- 17 dark themes plus a Daylight light palette, with dark/light toggle
-- Edit mode (`⌥G`) for drag-and-drop reordering and inline editing of dock items, bookmarks, and tools
+- 17 dark themes plus 4 low-glare eye-care light palettes (Warm Paper Daylight, Warm Linen, Soft Sage, Arctic Mist — zero pure white)
+- Visual **Theme Studio** (`🎨` pill or `theme` command) with live swatch previews, plus instant dark/light toggle (`⌥L` / `Alt+L`) and dark-theme cycling (`⌥T` / `Alt+T`)
+- Edit mode (`⌥G` / `Alt+G`) for drag-and-drop reordering, adding/deleting bookmark categories, and inline editing of dock items, bookmarks, and tools
 - Zen mode to hide panels for distraction-free focus
 
 **Notes & data**
@@ -96,6 +97,9 @@ Planned items are drawn from the project roadmap and are not yet implemented. Th
 | `pass <len>` | Generate a secure password |
 | `epoch` / `hex` | Epoch and hex conversion utilities |
 | `cidr <ip/mask>` | Subnet / CIDR calculation |
+| `chmod <mode>` | Convert between Unix octal (`755`) and symbolic (`rwxr-xr-x`) permissions |
+| `json <payload>` | Validate and pretty-print JSON locally |
+| `theme [name]` | Open Theme Studio or switch theme by name |
 | `pomo <minutes>` | Start a custom Pomodoro session |
 | `ip` | Fetch public IP (contacts api.ipify.org) |
 | `focus <goal>` | Set the current focus goal |
@@ -204,8 +208,7 @@ npm run check
 
 | Service | Purpose | Avoidable? |
 |---------|---------|------------|
-| fonts.googleapis.com | Inter and JetBrains Mono web fonts (via `css/main.css`) | Falls back to local system/monospace fonts when offline or blocked |
-| db.onlinewebfonts.com | CT Thuman hero display font (via `css/main.css`) | Falls back to `--font-display` when offline or blocked |
+| fonts.googleapis.com | Inter, JetBrains Mono, Space Grotesk & Chakra Petch fonts (via `css/main.css`) | Yes — select **System Offline** in Theme Studio or use offline fallback fonts |
 | www.google.com/s2/favicons | Site favicon images for bookmarks and dock (only when Favicon Mode is set to **Google**) | Yes — defaults to **Off** (or choose **Local Letter**); zero external requests in both modes |
 | api.ipify.org | Public IP lookup, only when you run the `ip` command | Yes — simply do not run `ip` |
 

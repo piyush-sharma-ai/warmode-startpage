@@ -50,7 +50,7 @@ warbanner() {
 
   print -r -- ""
   print -r -- "${b}${r}Welcome Intruder${x}"
-  print -r -- "${b}${w}Just Stay Fucking Hard MF !!!.${x}"
+  print -r -- "${b}${w}Just Stay Fucking Hard !!!.${x}"
   print -r -- "${b}${w}I am Just Not You !!!${x}"
   print -r -- "${c}\"I dont Stop when I am tired,${x}"
   print -r -- "${c}I only stop when I am done\"${x}"

@@ -8,6 +8,8 @@ import { getFaviconUrl, getLinkOpenMode, LINK_MODE_NEWTAB } from './theme.js';
 import { prepareModal, restoreModal, focusFirst } from './modal.js';
 
 let dragSource = { c: null, l: null };
+let pendingDeleteSectionIdx = null;
+let pendingDeleteTimer = null;
 
 export function initBookmarks() {
   renderBookmarks();
@@ -40,7 +42,10 @@ export function renderBookmarks() {
               onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}"
               onblur="window.updateColTitle?.(${cIdx}, this.innerText)" 
               spellcheck="false">${escapeHTML(section.title || '// SECTION')}</span>
-        <button type="button" class="edit-toggle add-btn" onclick="window.openSiteModal?.(${cIdx})" title="Add new link" aria-label="Add new link">+</button>
+        <span class="col-actions">
+          <button type="button" class="edit-toggle add-btn" onclick="window.openSiteModal?.(${cIdx})" title="Add new link" aria-label="Add new link">+</button>
+          <button type="button" class="edit-toggle col-del-btn" onclick="window.deleteBookmarkSection?.(${cIdx})" title="Remove category" aria-label="Remove category ${escapeHTML(section.title || 'section')}">×</button>
+        </span>
       </li>
     `;
 
@@ -93,10 +98,22 @@ export function renderBookmarks() {
     container.appendChild(ul);
   });
 
+  if (isEditMode) {
+    const addSectionBtn = createElement('button', {
+      type: 'button',
+      className: 'add-bm-section-card',
+      textContent: '+ Add Category',
+      title: 'Create a new bookmark category',
+      onclick: addBookmarkSection,
+    });
+    container.appendChild(addSectionBtn);
+  }
+
   // Expose functions globally for inline handlers
   window.updateColTitle = updateColTitle;
   window.openSiteModal = openSiteModal;
   window.deleteSite = deleteSite;
+  window.deleteBookmarkSection = deleteBookmarkSection;
 }
 
 function handleDragStart(e) {
@@ -163,13 +180,41 @@ function updateColTitle(colIndex, newTitle) {
   const normalized = newTitle.replace(/[\r\n]+/g, ' ').trim() || '// SECTION';
   if (bookmarksData[colIndex].title === normalized) return;
   bookmarksData[colIndex].title = normalized;
-  store.set('BOOKMARKS', bookmarksData);
+  // Defer store commit past the current pointer cycle so clicking '+' or '×'
+  // on the same header doesn't lose its target before 'click' fires.
+  setTimeout(() => store.set('BOOKMARKS', bookmarksData), 0);
 }
 
 function deleteSite(colIndex, linkIndex) {
   const bookmarksData = store.get('BOOKMARKS');
   bookmarksData[colIndex].links.splice(linkIndex, 1);
   store.set('BOOKMARKS', bookmarksData);
+}
+
+export function addBookmarkSection() {
+  const bookmarksData = Array.isArray(store.get('BOOKMARKS')) ? store.get('BOOKMARKS') : [];
+  bookmarksData.push({ title: `// SECTION ${bookmarksData.length + 1}`, links: [] });
+  store.set('BOOKMARKS', bookmarksData);
+  showToast('✔ Category added — click title to rename');
+}
+
+export function deleteBookmarkSection(colIndex) {
+  const bookmarksData = Array.isArray(store.get('BOOKMARKS')) ? store.get('BOOKMARKS') : [];
+  const section = bookmarksData[colIndex];
+  if (!section) return;
+  const hasLinks = Array.isArray(section.links) && section.links.length > 0;
+  if (hasLinks && pendingDeleteSectionIdx !== colIndex) {
+    pendingDeleteSectionIdx = colIndex;
+    clearTimeout(pendingDeleteTimer);
+    pendingDeleteTimer = setTimeout(() => { pendingDeleteSectionIdx = null; }, 3000);
+    showToast(`Click × again to delete "${section.title}" (${section.links.length} links)`);
+    return;
+  }
+  pendingDeleteSectionIdx = null;
+  clearTimeout(pendingDeleteTimer);
+  bookmarksData.splice(colIndex, 1);
+  store.set('BOOKMARKS', bookmarksData);
+  showToast('Category removed');
 }
 
 export function openSiteModal(colIndex, linkIndex = null) {

@@ -13,13 +13,14 @@ import {
 } from './modules/tools.js';
 import { initWidget, initWidgetEvents, switchWidgetTab, clearDoneTodos, addTodo, addHabit, addSnippet } from './modules/widget.js';
 import { initSearch, handleSearch } from './modules/search.js';
-import { initTimer, startCustomPomodoro, togglePomodoro, resetStatus } from './modules/timer.js';
+import { initTimer, startCustomPomodoro, togglePomodoro, resetStatus, toggleFocusPopover, closeFocusPopover } from './modules/timer.js';
 import { initAudio, cycleAudio } from './modules/audio.js';
 import { initScratchpad, toggleScratchpad, downloadScratchpad, renderPomoChart } from './modules/scratchpad.js';
 import { exportAllData, triggerImportData, importAllData } from './modules/backup.js';
 import { initHero, saveHeroText } from './modules/hero.js';
 import {
   initTheme, cycleTheme, toggleDarkMode, getActiveTheme,
+  toggleThemeModal, closeThemeModal,
   cycleFaviconMode, initFaviconUI,
   cycleLinkOpenMode, initLinkUI,
 } from './modules/theme.js';
@@ -53,12 +54,12 @@ const GLOBAL_HANDLERS = {
   // Widget (tasks / habits / snippets)
   switchWidgetTab, clearDoneTodos, addTodo, addHabit, addSnippet,
   // Timer
-  startCustomPomodoro, togglePomodoro, resetStatus,
+  startCustomPomodoro, togglePomodoro, resetStatus, toggleFocusPopover, closeFocusPopover,
   // Audio / scratchpad / backup
   cycleAudio, toggleScratchpad, downloadScratchpad,
   exportAllData, triggerImportData, importAllData,
   // Appearance
-  cycleTheme, toggleDarkMode,
+  cycleTheme, toggleDarkMode, toggleThemeModal, closeThemeModal,
   // Favicon privacy mode: cycle + re-render bookmarks & dock so icons update.
   cycleFaviconModeHandler: () => {
     const mode = cycleFaviconMode();

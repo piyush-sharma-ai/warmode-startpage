@@ -24,7 +24,10 @@ function activeInput() {
 export function cancelEdit() {
   if (!editState) return;
   const input = activeInput();
-  if (input) input.value = '';
+  if (input) {
+    input.value = '';
+    if (input.classList) input.classList.remove('is-editing');
+  }
   editState = null;
 }
 
@@ -44,6 +47,7 @@ export function initWidget() {
 }
 
 export function switchWidgetTab(tabName) {
+  cancelEdit();
   document.querySelectorAll('.w-tab').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.tab === tabName);
   });
@@ -51,7 +55,13 @@ export function switchWidgetTab(tabName) {
     pane.classList.toggle('active', pane.id === `tab-${tabName}`);
   });
   const clearBtn = document.getElementById('clear-done-btn');
-  if (clearBtn) clearBtn.style.display = tabName === 'tasks' ? 'inline-block' : 'none';
+  if (clearBtn) {
+    const isTasks = tabName === 'tasks';
+    clearBtn.style.visibility = isTasks ? 'visible' : 'hidden';
+    clearBtn.style.pointerEvents = isTasks ? 'auto' : 'none';
+    clearBtn.tabIndex = isTasks ? 0 : -1;
+    clearBtn.setAttribute('aria-hidden', String(!isTasks));
+  }
 }
 
 export function parsePriority(rawText) {
@@ -92,6 +102,10 @@ export function renderTodos() {
   if (countEl) countEl.textContent = todos.length ? `(${doneCount}/${todos.length})` : '';
 
   list.innerHTML = '';
+  if (sorted.length === 0) {
+    list.innerHTML = '<li class="widget-empty">No tasks yet — add one above (try !h, !m, !l).</li>';
+    return;
+  }
   const frag = document.createDocumentFragment();
 
   sorted.forEach(({ t, i }) => {
@@ -141,6 +155,7 @@ export function addTodo(e) {
     store.set('TODOS', todos);
     editState = null;
     e.target.value = '';
+    if (e.target.classList) e.target.classList.remove('is-editing');
     return;
   }
 
@@ -163,6 +178,7 @@ export function editTodo(i) {
   input.value = item.text + (item.prio ? ` !${item.prio}` : '');
   // Original item stays in storage. Only Enter (save) or Escape (cancel) mutates it.
   editState = { type: 'todo', id: item.id, index: i, original: { text: item.text, prio: item.prio, done: item.done } };
+  if (input.classList) input.classList.add('is-editing');
   input.focus();
   if (typeof input.select === 'function') input.select();
 }
@@ -255,10 +271,18 @@ export function checkDailyHabitReset() {
 
 export function updateStreakBadge() {
   const badge = document.getElementById('streak-badge');
+  const progress = document.getElementById('habit-progress');
+  const habits = store.get('HABITS') || [];
+  const doneCount = habits.filter(h => h.done).length;
+  const allDoneToday = habits.length > 0 && doneCount === habits.length;
+
+  if (progress) {
+    progress.textContent = `${doneCount}/${habits.length}`;
+    progress.dataset.active = String(allDoneToday);
+    progress.hidden = habits.length === 0;
+  }
   if (!badge) return;
   const streak = +readWithLegacy('warmode_streak') || 0;
-  const habits = store.get('HABITS') || [];
-  const allDoneToday = habits.length > 0 && habits.every(h => h.done);
 
   badge.textContent = `🔥 ${streak}d`;
   badge.dataset.active = String(streak > 0);
@@ -274,6 +298,11 @@ export function renderHabits() {
 
   const habits = store.get('HABITS') || [];
   list.innerHTML = '';
+  if (habits.length === 0) {
+    list.innerHTML = '<li class="widget-empty">No daily habits yet — add one above.</li>';
+    updateStreakBadge();
+    return;
+  }
   const frag = document.createDocumentFragment();
 
   habits.forEach((h, i) => {
@@ -330,6 +359,7 @@ export function addHabit(e) {
     store.set('HABITS', habits);
     editState = null;
     e.target.value = '';
+    if (e.target.classList) e.target.classList.remove('is-editing');
     return;
   }
 
@@ -352,6 +382,7 @@ export function editHabit(i) {
   }
   input.value = item.text;
   editState = { type: 'habit', id: item.id, index: i, original: { text: item.text, done: item.done } };
+  if (input.classList) input.classList.add('is-editing');
   input.focus();
   if (typeof input.select === 'function') input.select();
 }
@@ -380,6 +411,10 @@ export function renderSnippets() {
   const snippets = store.get('SNIPPETS') || [];
   const vars = store.get('VARS') || {};
   list.innerHTML = '';
+  if (snippets.length === 0) {
+    list.innerHTML = '<li class="widget-empty">No snippets yet — format: Title :: Command</li>';
+    return;
+  }
   const frag = document.createDocumentFragment();
 
   snippets.forEach((s, i) => {
@@ -436,6 +471,7 @@ export function addSnippet(e) {
     store.set('SNIPPETS', snippets);
     editState = null;
     e.target.value = '';
+    if (e.target.classList) e.target.classList.remove('is-editing');
     return;
   }
 
@@ -457,6 +493,7 @@ export function editSnippet(i) {
   }
   input.value = `${item.title} :: ${item.code}`;
   editState = { type: 'snippet', id: item.id, index: i, original: { title: item.title, code: item.code } };
+  if (input.classList) input.classList.add('is-editing');
   input.focus();
   if (typeof input.select === 'function') input.select();
 }

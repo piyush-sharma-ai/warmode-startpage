@@ -91,9 +91,7 @@
   #notes-widget {
     grid-area: notes;
     width: 100%;
-    height: auto;
-    min-height: 320px;
-    max-height: 390px;
+    height: 390px;
     min-width: 0;
   }
 
@@ -101,13 +99,12 @@
     grid-area: marks;
     width: 100%;
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
     gap: clamp(1rem, 1.8vw, 1.5rem);
     margin-top: clamp(0.75rem, 1.8vh, 1.5rem);
   }
 
-  /* Medium viewports & browser zoom-in: switch bookmarks to a clean 2x2 grid
-     before cards get crushed, and let header wrap cleanly. */
+  /* Medium viewports & browser zoom-in: keep bookmarks in a clean 2-col grid. */
   @media (max-width: 1179px) {
     #bookmarks {
       grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -128,8 +125,7 @@
     }
 
     #notes-widget {
-      min-height: 0;
-      max-height: 380px;
+      height: 360px;
     }
   }
 

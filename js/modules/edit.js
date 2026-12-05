@@ -30,6 +30,8 @@ export function toggleEditMode() {
   document.body.classList.toggle('edit-mode', isEditMode);
 
   const btn = document.getElementById('edit-mode-btn');
+  const hintBtn = document.querySelector('#hint button[onclick*="toggleEditMode"]');
+  if (hintBtn) hintBtn.setAttribute('aria-pressed', String(isEditMode));
 
   if (isEditMode) {
     if (btn) {
@@ -52,6 +54,9 @@ export function toggleEditMode() {
       const el = document.getElementById(id);
       if (el) el.removeAttribute('contenteditable');
     });
+    if (document.activeElement && typeof document.activeElement.blur === 'function') {
+      document.activeElement.blur();
+    }
     saveHeroText();
     showToast('✔ All Customizations Saved');
   }

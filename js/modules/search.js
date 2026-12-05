@@ -4,16 +4,18 @@
 
 import { store, restoreDefaultSites } from './storage.js';
 import { escapeHTML, showToast, copyText, isSafeUrl, expandVars } from './core.js';
-import { openLink } from './theme.js';
+import { openLink, toggleThemeModal, applyThemeByQuery } from './theme.js';
 import { showOverlay, closeCheatOverlay } from './overlay.js';
 import { startCustomPomodoro } from './timer.js';
-import { setFocus } from './focus.js';
+import { setFocus, clearFocus } from './focus.js';
 import { parsePriority } from './widget.js';
 import { toggleShortcutsModal } from './shortcuts.js';
 
 let omniSelectedIndex = -1;
 let currentOmniItems = [];
 let lastModifierEvent = null;
+const cmdHistory = [];
+let historyIndex = -1;
 
 const commonPorts = {
   "20": "FTP Data", "21": "FTP Control", "22": "SSH", "23": "Telnet",
@@ -31,6 +33,7 @@ export function initSearch() {
   if (q) {
     q.addEventListener('input', (e) => renderOmniSuggestions(e.target.value));
     q.addEventListener('keydown', handleOmniKeydown);
+    q.addEventListener('blur', () => setTimeout(closeOmniSuggestions, 120));
   }
   window.closeOmniSuggestions = closeOmniSuggestions;
 }
@@ -90,8 +93,29 @@ export const COMMANDS = [
   { name: 'cidr', args: ['<ip/mask>'], help: 'Subnet / CIDR calculator' },
   { name: 'rev', args: ['<ip>', '<port>'], help: 'Generate reverse-shell payloads' },
   { name: 'port', args: ['<port>'], help: 'Look up common TCP/UDP port' },
+  { name: 'chmod', args: ['<755|rwxr-xr-x>'], help: 'Convert Unix octal/symbolic permissions' },
+  { name: 'json', args: ['<json>'], help: 'Validate and pretty-print JSON' },
+  { name: 'theme', args: ['[name]'], help: 'Open Theme Studio or switch theme' },
+  { name: 'clear', args: [], help: 'Clear focus mission & output overlay' },
   { name: 'ip', args: [], help: 'Fetch public IP via api.ipify.org' },
 ];
+
+const BANG_META = {
+  g: { label: 'Google', url: 'https://www.google.com/search?q=' },
+  gh: { label: 'GitHub', url: 'https://github.com/search?q=' },
+  yt: { label: 'YouTube', url: 'https://www.youtube.com/results?search_query=' },
+  sh: { label: 'Shodan', url: 'https://www.shodan.io/search?query=' },
+  ai: { label: 'ChatGPT', url: 'https://chatgpt.com/?q=' },
+  cl: { label: 'Claude', url: 'https://claude.ai/new?q=' },
+  px: { label: 'Perplexity', url: 'https://www.perplexity.ai/search?q=' },
+  so: { label: 'StackOverflow', url: 'https://stackoverflow.com/search?q=' },
+  mdn: { label: 'MDN', url: 'https://developer.mozilla.org/en-US/search?q=' },
+  cve: { label: 'NVD CVE', url: 'https://nvd.nist.gov/vuln/search/results?form_type=Basic&results_type=overview&search_type=all&query=' },
+  lc: { label: 'LeetCode', url: 'https://leetcode.com/problemset/?search=' },
+  htb: { label: 'HackTheBox', url: 'https://www.google.com/search?q=site:hackthebox.com+' },
+  thm: { label: 'TryHackMe', url: 'https://tryhackme.com/hacktivities?tab=search&value=' },
+  ds: { label: 'DeepSeek', url: 'https://chat.deepseek.com/' },
+};
 
 export function parseSearchInput(rawInput) {
   const raw = String(rawInput ?? '');
@@ -116,9 +140,21 @@ function renderOmniSuggestions(inputVal) {
   }
 
   const qLower = trimmed.toLowerCase();
-  const matches = getAllSearchableItems().filter(item =>
-    item.name.toLowerCase().includes(qLower) || item.type.toLowerCase().includes(qLower)
-  ).slice(0, 6);
+  const parsed = parseSearchInput(trimmed);
+  const matches = [];
+  if (BANG_META[parsed.prefix] && parsed.query) {
+    const bang = BANG_META[parsed.prefix];
+    const target = parsed.prefix === 'ds' ? bang.url : bang.url + encodeURIComponent(parsed.query);
+    matches.push({
+      type: 'BANG',
+      name: `Search ${bang.label} for "${parsed.query}"`,
+      url: target,
+    });
+  }
+  getAllSearchableItems()
+    .filter(item => item.name.toLowerCase().includes(qLower) || item.type.toLowerCase().includes(qLower))
+    .slice(0, 6 - matches.length)
+    .forEach(item => matches.push(item));
 
   if (matches.length === 0) {
     closeOmniSuggestions();
@@ -176,7 +212,22 @@ function setOmniSelection(nextIndex) {
 function handleOmniKeydown(e) {
   lastModifierEvent = (e.ctrlKey || e.metaKey) ? { ctrlKey: e.ctrlKey, metaKey: e.metaKey } : null;
   const isOpen = omniSelectedIndex >= 0 || currentOmniItems.length > 0;
-  if (!isOpen) return;
+  if (!isOpen) {
+    const q = e.target;
+    if (e.key === 'ArrowUp' && cmdHistory.length > 0) {
+      e.preventDefault();
+      if (historyIndex < cmdHistory.length - 1) historyIndex += 1;
+      q.value = cmdHistory[cmdHistory.length - 1 - historyIndex];
+      return;
+    }
+    if (e.key === 'ArrowDown' && historyIndex >= 0) {
+      e.preventDefault();
+      historyIndex -= 1;
+      q.value = historyIndex >= 0 ? cmdHistory[cmdHistory.length - 1 - historyIndex] : '';
+      return;
+    }
+    return;
+  }
   if (e.key === 'ArrowDown') {
     e.preventDefault();
     setOmniSelection(omniSelectedIndex + 1);
@@ -221,6 +272,11 @@ export function handleSearch(e) {
   const parsed = parseSearchInput(inputElem.value);
   const input = parsed.trimmed;
   if (!input) return;
+  if (cmdHistory[cmdHistory.length - 1] !== input) {
+    cmdHistory.push(input);
+    if (cmdHistory.length > 30) cmdHistory.shift();
+  }
+  historyIndex = -1;
 
   const vars = store.get('VARS') || {};
   const prefix = parsed.prefix;
@@ -232,7 +288,7 @@ export function handleSearch(e) {
     closeOmniSuggestions();
   };
 
-  if (prefix === 'help' || prefix === '?') { toggleShortcutsModal(); return; }
+  if (prefix === 'help' || prefix === '?') { clearInput(); toggleShortcutsModal(); return; }
   if (prefix === 'reset') { restoreDefaultSites(); clearInput(); return; }
   if (prefix === 'set') {
     const m = rawArgs.match(/^([a-zA-Z0-9_.-]+)\s+([\s\S]+)$/);
@@ -434,8 +490,47 @@ export function handleSearch(e) {
     return;
   }
   if (prefix === 'port' && query) {
-    const info = commonPorts[query] || "Unknown / Unassigned Port";
-    showOverlay("PORT LOOKUP", `[Port ${query}] -> ${info}`);
+    const tokens = query.split(/[\s,]+/).filter(Boolean);
+    const lines = tokens.map(tok => {
+      if (commonPorts[tok]) return `[Port ${tok}] -> ${commonPorts[tok]}`;
+      const matches = Object.entries(commonPorts).filter(([, svc]) => svc.toLowerCase().includes(tok.toLowerCase()));
+      if (matches.length) return matches.map(([p, svc]) => `[Port ${p}] -> ${svc}`).join('\n');
+      return `[Port ${tok}] -> Unknown / Unassigned Port`;
+    });
+    showOverlay("PORT LOOKUP", lines.join('\n'));
+    return;
+  }
+  if (prefix === 'chmod' && rawArgs) {
+    showOverlay("CHMOD CONVERTER", convertChmod(rawArgs));
+    return;
+  }
+  if (prefix === 'json' && rawArgs) {
+    showOverlay("JSON FORMATTER", formatJsonPretty(rawArgs));
+    return;
+  }
+  if (prefix === 'theme') {
+    if (!query) {
+      closeCheatOverlay();
+      clearInput();
+      toggleThemeModal();
+    } else {
+      const matched = applyThemeByQuery(query);
+      if (matched) {
+        clearInput();
+      } else {
+        showToast(`Theme not found: ${query}`);
+      }
+    }
+    return;
+  }
+  if (prefix === 'clear') {
+    closeCheatOverlay();
+    if (store.get('FOCUS')) {
+      clearFocus();
+    } else {
+      showToast('Cleared');
+    }
+    clearInput();
     return;
   }
   if (prefix === 'ip') {
@@ -464,19 +559,19 @@ export function handleSearch(e) {
   closeOmniSuggestions();
 
   const bangs = {
-    g: 'https://www.google.com/search?q=',
-    gh: 'https://github.com/search?q=',
-    yt: 'https://www.youtube.com/results?search_query=',
-    sh: 'https://www.shodan.io/search?query=',
-    ai: 'https://chatgpt.com/?q=',
-    cl: 'https://claude.ai/new?q=',
-    px: 'https://www.perplexity.ai/search?q=',
-    so: 'https://stackoverflow.com/search?q=',
-    mdn: 'https://developer.mozilla.org/en-US/search?q=',
-    cve: 'https://nvd.nist.gov/vuln/search/results?form_type=Basic&results_type=overview&search_type=all&query=',
-    lc: 'https://leetcode.com/problemset/?search=',
-    htb: 'https://www.google.com/search?q=site:hackthebox.com+',
-    thm: 'https://tryhackme.com/hacktivities?tab=search&value='
+    g: BANG_META.g.url,
+    gh: BANG_META.gh.url,
+    yt: BANG_META.yt.url,
+    sh: BANG_META.sh.url,
+    ai: BANG_META.ai.url,
+    cl: BANG_META.cl.url,
+    px: BANG_META.px.url,
+    so: BANG_META.so.url,
+    mdn: BANG_META.mdn.url,
+    cve: BANG_META.cve.url,
+    lc: BANG_META.lc.url,
+    htb: BANG_META.htb.url,
+    thm: BANG_META.thm.url,
   };
 
   let targetUrl;
@@ -651,5 +746,55 @@ async function computeHashes(text) {
     showOverlay("CRYPTO HASHES", `Input:   ${text}\nSHA-256: ${toHex(buf256)}\nSHA-1:   ${toHex(buf1)}`);
   } catch (err) {
     showOverlay("CRYPTO HASHES", "Hashing failed in this browser context.");
+  }
+}
+
+export function convertChmod(raw) {
+  const s = String(raw || '').trim();
+  if (/^[0-7]{3,4}$/.test(s)) {
+    const padded = s.padStart(4, '0');
+    const [sp, u, g, o] = padded.split('').map(Number);
+    const tri = (val, specialBit, sCharLower, sCharUpper) => {
+      const r = (val & 4) ? 'r' : '-';
+      const w = (val & 2) ? 'w' : '-';
+      let x = (val & 1) ? 'x' : '-';
+      if (specialBit) x = (val & 1) ? sCharLower : sCharUpper;
+      return r + w + x;
+    };
+    const sym = tri(u, sp & 4, 's', 'S') + tri(g, sp & 2, 's', 'S') + tri(o, sp & 1, 't', 'T');
+    return [
+      `Octal:    ${s} (0${padded})`,
+      `Symbolic: -${sym}`,
+      `Owner:    ${tri(u, sp & 4, 's', 'S')} (${u})`,
+      `Group:    ${tri(g, sp & 2, 's', 'S')} (${g})`,
+      `Other:    ${tri(o, sp & 1, 't', 'T')} (${o})`,
+    ].join('\n');
+  }
+  const clean = s.length === 10 && /^[-dlcbps]/.test(s) ? s.slice(1) : s;
+  if (/^[r-][w-][xsS-][r-][w-][xsS-][r-][w-][xtT-]$/.test(clean)) {
+    const seg = (str, spBit, l, u) => {
+      let n = (str[0] === 'r' ? 4 : 0) + (str[1] === 'w' ? 2 : 0);
+      let sp = 0;
+      if (str[2] === 'x') n += 1;
+      else if (str[2] === l) { n += 1; sp = spBit; }
+      else if (str[2] === u) { sp = spBit; }
+      return [n, sp];
+    };
+    const [u, su] = seg(clean.slice(0, 3), 4, 's', 'S');
+    const [g, sg] = seg(clean.slice(3, 6), 2, 's', 'S');
+    const [o, so] = seg(clean.slice(6, 9), 1, 't', 'T');
+    const sp = su + sg + so;
+    const oct = sp ? `${sp}${u}${g}${o}` : `${u}${g}${o}`;
+    return `Symbolic: -${clean}\nOctal:    ${oct} (0${sp}${u}${g}${o})`;
+  }
+  return 'Usage: chmod <octal|symbolic> (e.g., chmod 755 or chmod rwxr-xr-x)';
+}
+
+export function formatJsonPretty(raw) {
+  try {
+    const parsed = JSON.parse(raw);
+    return JSON.stringify(parsed, null, 2);
+  } catch (e) {
+    return `Invalid JSON: ${e.message}`;
   }
 }

@@ -3,12 +3,14 @@
  */
 
 import { prepareModal, restoreModal, focusFirst } from './modal.js';
+import { closeThemeModal } from './theme.js';
 
 export function toggleShortcutsModal() {
   const modal = document.getElementById('shortcuts-modal');
   if (!modal) return;
   const showing = !modal.classList.contains('show');
   if (showing) {
+    closeThemeModal();
     prepareModal('shortcuts-modal');
     modal.classList.add('show');
     focusFirst('shortcuts-modal');

@@ -14,17 +14,23 @@
                 // traichu_* key for returning users whose data has not yet
                 // been forward-ported (migration runs when bundle.js loads).
                 var dark = localStorage.getItem('warmode_dark') || localStorage.getItem('traichu_dark');
-                var id = dark === '0' ? 'daylight' : (localStorage.getItem('warmode_theme_id') || localStorage.getItem('traichu_theme_id'));
+                var id = dark === '0'
+                  ? (localStorage.getItem('warmode_light_theme_id') || 'daylight')
+                  : (localStorage.getItem('warmode_theme_id') || localStorage.getItem('traichu_theme_id'));
                 if (!id && dark === '0') id = 'daylight';
                 if (id) {
                     document.documentElement.setAttribute('data-theme', id);
                     if (dark === '0') document.documentElement.classList.add('light-mode');
                 }
+                var fontId = localStorage.getItem('warmode_font');
+                if (fontId) document.documentElement.setAttribute('data-font', fontId);
             } catch (e) { /* storage unavailable: fall back to the markup default */ }
         })();
     </script>
+    <link rel="icon" type="image/svg+xml" href="favicons-warmode/favicon.svg">
     <link rel="icon" type="image/png" sizes="32x32" href="favicons-warmode/favicon-32x32.png">
     <link rel="icon" type="image/png" sizes="16x16" href="favicons-warmode/favicon-16x16.png">
+    <link rel="icon" href="favicons-warmode/favicon.ico" sizes="any">
     <link rel="apple-touch-icon" sizes="180x180" href="favicons-warmode/apple-touch-icon.png">
     <script src="js/bundle.js" defer></script>
     <link rel="stylesheet" href="css/main.css">
@@ -54,12 +60,12 @@
       }
 
       /* Light mode needs darker variants to stay above AA contrast. */
-      [data-theme='daylight'] #date-time.term {
-        --t-red: #c4322b;
-        --t-blue: #1c66dd;
-        --t-yellow: #8a6100;
-        --t-green: #1a7f37;
-        --t-grey: #6b6156;
+      .light-mode #date-time.term {
+        --t-red: #b52c26;
+        --t-blue: #1f59b0;
+        --t-yellow: #855800;
+        --t-green: #1d6e3a;
+        --t-grey: #635a4f;
       }
 
       .term__prompt {
@@ -160,9 +166,9 @@
 
       /* ---- Banner (hero heading + message) --------------------------- */
       #greeting {
-        font-family: 'CT Thuman', 'CTThuman-Regular', var(--font-display);
+        font-family: var(--font-hero);
         font-size: clamp(2.1rem, 4.4vw, 3.2rem);
-        letter-spacing: 0.03em;
+        letter-spacing: -0.02em;
         line-height: 1.08;
       }
 
@@ -278,8 +284,9 @@
                 <button type="button" id="audio-status" class="audio-tag" onclick="cycleAudio()" title="Click or press ⌥A for Focus Soundscape (Brown Noise / Pink Rain / 40Hz Gamma)">🎧 Audio <kbd data-k="A">⌥A</kbd></button>
                 <button type="button" id="favicon-status" class="audio-tag" onclick="cycleFaviconModeHandler()" title="Favicon privacy mode: Off (offline) / Local Letter (offline) / Google Favicon (sends domain to google.com)">🌐 Favicon Off</button>
                 <button type="button" id="link-status" class="audio-tag" onclick="cycleLinkOpenModeHandler()" title="Open links in current tab or new tab">🔗 Links Current tab</button>
-                <!-- Pomodoro status appears here only while a timer is running. -->
-                <span id="sys-status" class="status-tag" role="status" aria-live="polite" hidden></span>
+                <!-- Focus timer & ledger quick trigger -->
+                <button type="button" id="sys-status" class="status-tag" onclick="toggleFocusPopover(event)" title="Focus Timer Presets & Session Stats" aria-expanded="false">⏱ Focus</button>
+                <div id="focus-popover" role="dialog" aria-label="Focus Timer Controls"></div>
             </section>
         </header>
 
@@ -387,6 +394,7 @@
                 <div id="tab-habits" class="widget-pane">
                     <div class="pane-subhead">
                         <input type="text" id="habit-input" class="todo-input" placeholder="Add daily habit + Enter..." onkeydown="addHabit(event)">
+                        <span id="habit-progress" class="streak-tag" title="Completed habits today">0/0</span>
                         <span id="streak-badge" class="streak-tag" title="Consecutive days with every habit completed">🔥 0d</span>
                     </div>
                     <ul id="habit-list"></ul>
@@ -413,15 +421,88 @@
                 <button type="button" onclick="downloadScratchpad()" title="Download as Markdown">.MD ↓</button>
                 <button type="button" onclick="exportAllData()" title="Backup all settings & links to JSON">Backup</button>
                 <button type="button" onclick="triggerImportData()" title="Restore from JSON backup">Restore</button>
+                <button type="button" onclick="toggleScratchpad()" title="Close Scratchpad (Esc)" aria-label="Close Scratchpad">×</button>
                 <input type="file" id="import-file" accept=".json" style="display:none" onchange="importAllData(event)">
             </div>
         </div>
         <textarea id="scratchpad" placeholder="Offload your mind here. It saves automatically in your browser..."></textarea>
         <div class="sp-footer">
-            <div class="sp-pomo-title">7-DAY FOCUS TELEMETRY (🍅 SESSIONS)</div>
+            <div class="sp-pomo-head">
+                <div class="sp-pomo-title">7-DAY FOCUS TELEMETRY (🍅 SESSIONS)</div>
+                <span id="sp-focus-summary" class="sp-pomo-meta"></span>
+            </div>
             <div id="pomo-chart" class="pomo-chart"></div>
         </div>
     </section>
+
+    <!-- Visual Box Breathing Stage Overlay (⌥B) -->
+    <div id="breathe-overlay" class="modal-overlay" data-phase="inhale">
+        <div class="breathe-card" role="dialog" aria-modal="true" aria-label="Box Breathing Pacer">
+            <div class="breathe-card__head">
+                <span>BOX BREATHING · 4-4-4-4</span>
+                <button type="button" class="close-pill" onclick="toggleBreathing()">Esc ×</button>
+            </div>
+            <div class="breathe-stage">
+                <svg class="breathe-svg" viewBox="0 0 260 260" aria-hidden="true">
+                    <rect class="breathe-track-bg" x="30" y="30" width="200" height="200" rx="18" />
+                    <!-- Center expanding/contracting breathing mandala -->
+                    <circle id="breathe-core-halo" class="breathe-core-halo" cx="130" cy="130" r="64" />
+                    <circle class="breathe-core-ring" cx="130" cy="130" r="76" />
+                    <!-- 4 side progress paths (length 200 each) -->
+                    <line id="b-edge-0" class="breathe-edge" x1="30" y1="30" x2="230" y2="30" stroke-dasharray="200" stroke-dashoffset="200" />
+                    <line id="b-edge-1" class="breathe-edge" x1="230" y1="30" x2="230" y2="230" stroke-dasharray="200" stroke-dashoffset="200" />
+                    <line id="b-edge-2" class="breathe-edge" x1="230" y1="230" x2="30" y2="230" stroke-dasharray="200" stroke-dashoffset="200" />
+                    <line id="b-edge-3" class="breathe-edge" x1="30" y1="230" x2="30" y2="30" stroke-dasharray="200" stroke-dashoffset="200" />
+                    <!-- Corner anchor dots -->
+                    <circle id="b-corner-0" class="breathe-corner lit" cx="30" cy="30" r="5" />
+                    <circle id="b-corner-1" class="breathe-corner" cx="230" cy="30" r="5" />
+                    <circle id="b-corner-2" class="breathe-corner" cx="230" cy="230" r="5" />
+                    <circle id="b-corner-3" class="breathe-corner" cx="30" cy="230" r="5" />
+                    <!-- Traveling pacer orb -->
+                    <circle id="b-orb-glow" class="breathe-orb-glow" cx="30" cy="30" r="16" />
+                    <circle id="b-orb" class="breathe-orb" cx="30" cy="30" r="7" />
+                </svg>
+                <div class="breathe-center">
+                    <div id="breathe-phase-label" class="breathe-phase">INHALE</div>
+                    <div id="breathe-countdown" class="breathe-count">4</div>
+                    <div id="breathe-cue" class="breathe-cue">Breathe in slowly</div>
+                </div>
+            </div>
+            <div class="breathe-rounds">
+                <span id="breathe-round-text">Round 1 of 4</span>
+                <div class="breathe-dots" id="breathe-dots">
+                    <span class="breathe-dot active"></span>
+                    <span class="breathe-dot"></span>
+                    <span class="breathe-dot"></span>
+                    <span class="breathe-dot"></span>
+                </div>
+            </div>
+            <div class="breathe-controls">
+                <button type="button" id="breathe-chime-btn" class="close-pill" title="Toggle soft transition chime">🔕 Cue Off</button>
+                <button type="button" class="close-pill" onclick="toggleBreathing()">End Session</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Visual Theme Studio Modal -->
+    <div id="theme-modal" class="modal-overlay">
+        <div class="modal-box theme-studio-box" role="dialog" aria-modal="true" aria-labelledby="theme-modal-title">
+            <div class="overlay-bar" style="margin-bottom: 0.6rem;">
+                <span id="theme-modal-title" style="color:var(--color-primary); font-size:0.88rem;">THEME STUDIO — CURATED DARK & EYE-CARE LIGHT PALETTES</span>
+                <div class="theme-studio-header-actions">
+                    <button type="button" class="close-pill" onclick="cycleTheme()" title="Cycle Dark Themes">↻ Next Dark</button>
+                    <button type="button" class="close-pill" onclick="toggleDarkMode()" title="Toggle Dark / Eye-Care Light">🌗 Toggle Mode</button>
+                    <button type="button" class="close-pill" onclick="closeThemeModal()">Esc ×</button>
+                </div>
+            </div>
+            <div class="theme-section-title">🌙 Dark Palettes (17)</div>
+            <div id="theme-dark-grid" class="theme-grid"></div>
+            <div class="theme-section-title">☀️ Eye-Care Light Palettes (Zero Pure-White Glare)</div>
+            <div id="theme-light-grid" class="theme-grid"></div>
+            <div class="theme-section-title">🔤 Typography Pairing</div>
+            <div id="theme-font-grid" class="font-grid"></div>
+        </div>
+    </div>
 
     <!-- Visual Keyboard Shortcuts & Command Guide Modal (⌥K) -->
     <div id="shortcuts-modal" class="modal-overlay">
@@ -454,6 +535,8 @@
                     <button type="button" class="sc-row" onclick="fillQuickCmd('jwt '); closeShortcutsModal();"><span>Decode JWT Token Locally</span><kbd>jwt [token]</kbd></button>
                     <button type="button" class="sc-row" onclick="fillQuickCmd('hash '); closeShortcutsModal();"><span>SHA-256 & SHA-1 Hash</span><kbd>hash [text]</kbd></button>
                     <button type="button" class="sc-row" onclick="runQuickCmd('cidr 10.10.14.0/24'); closeShortcutsModal();"><span>Subnet / CIDR Calculator</span><kbd>cidr [ip/mask]</kbd></button>
+                    <button type="button" class="sc-row" onclick="runQuickCmd('chmod 755'); closeShortcutsModal();"><span>Unix Chmod Converter</span><kbd>chmod 755</kbd></button>
+                    <button type="button" class="sc-row" onclick="fillQuickCmd('json '); closeShortcutsModal();"><span>Format & Validate JSON</span><kbd>json [payload]</kbd></button>
                     <button type="button" class="sc-row" onclick="runQuickCmd('pass 20'); closeShortcutsModal();"><span>Copy 20-Char Secure Password</span><kbd>pass [len]</kbd></button>
                 </div>
                 <div class="sc-col">
@@ -466,6 +549,7 @@
                     <button type="button" class="sc-row" onclick="fillQuickCmd('add '); closeShortcutsModal();"><span>Quick Add Task (!h, !m, !l)</span><kbd>add [task] !h</kbd></button>
                     <button type="button" class="sc-row" onclick="fillQuickCmd('focus '); closeShortcutsModal();"><span>Lock In Primary Mission</span><kbd>focus [goal]</kbd></button>
                     <button type="button" class="sc-row" onclick="runQuickCmd('pomo 50'); closeShortcutsModal();"><span>Custom 50m Deep Work Timer</span><kbd>pomo 50</kbd></button>
+                    <button type="button" class="sc-row" onclick="closeShortcutsModal(); toggleThemeModal();"><span>Open Theme Studio (21 Palettes)</span><kbd>theme</kbd></button>
                     <button type="button" class="sc-row" onclick="closeShortcutsModal(); openToolModal();"><span>Create Custom Cheat-Sheet / Tool</span><kbd>+ Cheat</kbd></button>
                 </div>
             </div>
@@ -548,7 +632,7 @@
         <button type="button" onclick="toggleBreathing()" title="Start 4-4-4-4 Box Breathing">🌬️ Breathe <kbd data-k="B">⌥B</kbd></button>
         <button type="button" onclick="toggleGmailMenu(event)" title="Open Mailboxes">✉️ Mail <kbd data-k="M">⌥M</kbd></button>
         <button type="button" onclick="toggleScratchpad()" title="Open Brain Dump & Stats">📝 Pad <kbd data-k="S">⌥S</kbd></button>
-        <button type="button" onclick="cycleTheme()" title="Switch Dark Theme (⌥T)">🎨 <kbd id="theme-name">Agni</kbd> <kbd data-k="T">⌥T</kbd></button>
+        <button type="button" onclick="toggleThemeModal()" title="Open Theme Studio (⌥T cycles dark themes)">🎨 <kbd id="theme-name">Agni</kbd> <kbd data-k="T">⌥T</kbd></button>
         <button type="button" onclick="toggleDarkMode()" title="Toggle Dark / Light Mode (⌥L)">🌗 Dark <kbd data-k="L">⌥L</kbd></button>
         <button type="button" onclick="toggleEditMode()" title="Customize Everything in GUI (⌥G)">✏️ Edit <kbd data-k="G">⌥G</kbd></button>
         <button type="button" onclick="toggleShortcutsModal()" title="See All Shortcuts & Commands (⌥K)">⌨️ All Keys <kbd data-k="K">⌥K</kbd></button>
@@ -596,6 +680,9 @@
 
           if (countdown) {
             var parts = countdown.text.split(':');
+            el.title = countdown.icon === '⏸'
+              ? 'Pomodoro paused — click to resume'
+              : 'Pomodoro running — click to pause';
             el.innerHTML =
               span('tc-icon', countdown.icon) +
               span('tc-h', parts[0]) +
@@ -603,6 +690,9 @@
               span('tc-m', parts[1]);
             return;
           }
+
+          var isMac = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || '');
+          el.title = 'Live date & clock — click to start/pause 25m Pomodoro (' + (isMac ? '⌥P' : 'Alt+P') + ')';
 
           var d = new Date();
           var dateStr = d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: '2-digit' });

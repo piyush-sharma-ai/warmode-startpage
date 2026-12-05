@@ -18,7 +18,24 @@ export function showOverlay(title, content, cheatKey = null) {
 
   if (titleEl) titleEl.textContent = title;
   if (editBtn) editBtn.style.display = cheatKey ? 'inline-block' : 'none';
-  contentEl.textContent = content == null ? '' : String(content);
+  const text = content == null ? '' : String(content);
+  contentEl.innerHTML = '';
+  const lines = text.split('\n');
+  lines.forEach((line, idx) => {
+    if (line.trim()) {
+      const span = document.createElement('span');
+      span.className = 'ov-line';
+      span.title = 'Click to copy line';
+      span.textContent = line;
+      span.addEventListener('click', () => copyText(line, 'Line copied'));
+      contentEl.appendChild(span);
+    } else {
+      contentEl.appendChild(document.createTextNode(line));
+    }
+    if (idx < lines.length - 1) {
+      contentEl.appendChild(document.createTextNode('\n'));
+    }
+  });
   overlay.style.display = 'block';
 }
 

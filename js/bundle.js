@@ -591,7 +591,24 @@ function showOverlay(title, content, cheatKey = null) {
 
   if (titleEl) titleEl.textContent = title;
   if (editBtn) editBtn.style.display = cheatKey ? 'inline-block' : 'none';
-  contentEl.textContent = content == null ? '' : String(content);
+  const text = content == null ? '' : String(content);
+  contentEl.innerHTML = '';
+  const lines = text.split('\n');
+  lines.forEach((line, idx) => {
+    if (line.trim()) {
+      const span = document.createElement('span');
+      span.className = 'ov-line';
+      span.title = 'Click to copy line';
+      span.textContent = line;
+      span.addEventListener('click', () => copyText(line, 'Line copied'));
+      contentEl.appendChild(span);
+    } else {
+      contentEl.appendChild(document.createTextNode(line));
+    }
+    if (idx < lines.length - 1) {
+      contentEl.appendChild(document.createTextNode('\n'));
+    }
+  });
   overlay.style.display = 'block';
 }
 
@@ -637,10 +654,13 @@ function getActiveCheatKey() {
     var prepareModal = modal.prepareModal;
     var restoreModal = modal.restoreModal;
     var focusFirst = modal.focusFirst;
+    var theme = __req("theme");
+    var closeThemeModal = theme.closeThemeModal;
 
 /**
  * Shortcuts Module - Keyboard shortcuts modal
  */
+
 
 
 
@@ -649,6 +669,7 @@ function toggleShortcutsModal() {
   if (!modal) return;
   const showing = !modal.classList.contains('show');
   if (showing) {
+    closeThemeModal();
     prepareModal('shortcuts-modal');
     modal.classList.add('show');
     focusFirst('shortcuts-modal');
@@ -718,80 +739,219 @@ function initZen() {
     "use strict";
     var core = __req("core");
     var showToast = core.showToast;
+    var modal = __req("modal");
+    var prepareModal = modal.prepareModal;
+    var restoreModal = modal.restoreModal;
+    var focusFirst = modal.focusFirst;
 
 /**
- * Breathing Module - Box breathing pacer (4-4-4-4)
+ * Breathing Module - Interactive Box Breathing Pacer (4-4-4-4)
  */
 
 
 
+
 const PHASES = [
-  { label: '🌬️ INHALE SLOWLY (4s)', scale: 1.1 },
-  { label: '🧘 HOLD BREATH (4s)', scale: 1.1 },
-  { label: '😮‍💨 EXHALE GENTLY (4s)', scale: 0.94 },
-  { label: '✨ HOLD EMPTY (4s)', scale: 0.94 },
+  { title: 'INHALE', cue: 'Breathe in slowly through your nose', anchor: '🌬️ INHALE SLOWLY (4s)', scale: 1.06, phase: 'inhale', freq: 396 },
+  { title: 'HOLD',   cue: 'Hold gently, relax shoulders',      anchor: '🧘 HOLD BREATH (4s)',    scale: 1.06, phase: 'hold',   freq: 432 },
+  { title: 'EXHALE', cue: 'Exhale smoothly and evenly',        anchor: '😮‍💨 EXHALE GENTLY (4s)', scale: 0.62, phase: 'exhale', freq: 330 },
+  { title: 'HOLD',   cue: 'Rest empty before next breath',     anchor: '✨ HOLD EMPTY (4s)',     scale: 0.62, phase: 'hold',   freq: 297 },
 ];
 
 const PHASE_MS = 4000;
-const TOTAL_PHASES = 16; // 4 rounds × 4 phases = 64s guided session
+const TOTAL_ROUNDS = 4;
+const TOTAL_PHASES = TOTAL_ROUNDS * 4;
+const EDGE_LEN = 200;
 
-let breatheInterval = null;
-let phaseIndex = 0;
-let completedPhases = 0;
+let rafId = null;
+let sessionStartMs = 0;
+let lastPhaseIdx = -1;
+let chimeEnabled = false;
+let chimeBtnBound = false;
 
-function setAnchor(anchor, text, scale) {
-  if (!anchor) return;
-  anchor.textContent = text;
-  anchor.style.setProperty('--breathe-scale', String(scale));
+function playCueTone(freq) {
+  if (!chimeEnabled) return;
+  try {
+    const Ctor = window.AudioContext || window.webkitAudioContext;
+    if (!Ctor) return;
+    const ctx = new Ctor();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.value = freq;
+    gain.gain.setValueAtTime(0.001, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.045, ctx.currentTime + 0.05);
+    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.45);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.5);
+    setTimeout(() => { if (typeof ctx.close === 'function') ctx.close().catch(() => {}); }, 700);
+  } catch (e) { /* audio unavailable */ }
 }
 
-function stopBreathing(anchor, announce = true) {
-  if (breatheInterval) {
-    clearInterval(breatheInterval);
-    breatheInterval = null;
-  }
-  document.body.classList.remove('breathing');
-  if (anchor) {
-    anchor.classList.remove('active');
-    anchor.textContent = '';
-  }
-  if (announce) showToast('Box Breathing Ended');
+function setHintPressed(active) {
+  const btn = document.querySelector('#hint button[onclick*="toggleBreathing"]');
+  if (btn) btn.setAttribute('aria-pressed', String(active));
 }
 
-function toggleBreathing() {
-  const anchor = document.getElementById('breathe-anchor');
-  if (!anchor) return;
+function orbCoords(phaseInRound, t) {
+  // Perimeter traversal: Top (0), Right (1), Bottom (2), Left (3)
+  if (phaseInRound === 0) return [30 + EDGE_LEN * t, 30];
+  if (phaseInRound === 1) return [230, 30 + EDGE_LEN * t];
+  if (phaseInRound === 2) return [230 - EDGE_LEN * t, 230];
+  return [30, 230 - EDGE_LEN * t];
+}
 
-  if (breatheInterval) {
-    stopBreathing(anchor);
+function coreScale(phaseInRound, t) {
+  const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+  if (phaseInRound === 0) return 0.62 + (1.06 - 0.62) * ease;
+  if (phaseInRound === 1) return 1.06;
+  if (phaseInRound === 2) return 1.06 - (1.06 - 0.62) * ease;
+  return 0.62;
+}
+
+function updateVisualFrame(nowMs) {
+  const elapsed = Math.max(0, nowMs - sessionStartMs);
+  const totalPhaseIdx = Math.floor(elapsed / PHASE_MS);
+
+  if (totalPhaseIdx >= TOTAL_PHASES) {
+    stopBreathing(false);
+    showToast('✨ Box Breathing complete — 4 rounds. Notice how you feel.');
     return;
   }
 
-  phaseIndex = 0;
-  completedPhases = 0;
-  anchor.classList.add('active');
-  document.body.classList.add('breathing');
-  setAnchor(anchor, PHASES[0].label, PHASES[0].scale);
+  const phaseInRound = totalPhaseIdx % 4;
+  const roundIdx = Math.floor(totalPhaseIdx / 4);
+  const t = (elapsed % PHASE_MS) / PHASE_MS;
+  const secLeft = Math.max(1, Math.ceil((PHASE_MS - (elapsed % PHASE_MS)) / 1000));
+  const spec = PHASES[phaseInRound];
 
-  breatheInterval = setInterval(() => {
-    completedPhases += 1;
+  const overlay = document.getElementById('breathe-overlay');
+  if (overlay) overlay.dataset.phase = spec.phase;
 
-    if (completedPhases >= TOTAL_PHASES) {
-      stopBreathing(anchor, false);
-      showToast('✨ Box Breathing complete — 4 rounds. Notice how you feel.');
-      return;
+  if (totalPhaseIdx !== lastPhaseIdx) {
+    lastPhaseIdx = totalPhaseIdx;
+    playCueTone(spec.freq);
+    const anchor = document.getElementById('breathe-anchor');
+    if (anchor) {
+      anchor.textContent = spec.anchor;
+      anchor.dataset.phase = spec.phase;
     }
+    const phaseEl = document.getElementById('breathe-phase-label');
+    const cueEl = document.getElementById('breathe-cue');
+    const roundText = document.getElementById('breathe-round-text');
+    if (phaseEl) phaseEl.textContent = spec.title;
+    if (cueEl) cueEl.textContent = spec.cue;
+    if (roundText) roundText.textContent = `Round ${roundIdx + 1} of ${TOTAL_ROUNDS}`;
 
-    phaseIndex = (phaseIndex + 1) % PHASES.length;
-    const phase = PHASES[phaseIndex];
-    setAnchor(anchor, phase.label, phase.scale);
-  }, PHASE_MS);
+    document.querySelectorAll('#breathe-dots .breathe-dot').forEach((dot, i) => {
+      dot.classList.toggle('done', i < roundIdx);
+      dot.classList.toggle('active', i === roundIdx);
+    });
 
-  showToast('Box Breathing Started (4-4-4-4 · 60s)');
+    for (let i = 0; i < 4; i++) {
+      const corner = document.getElementById(`b-corner-${i}`);
+      if (corner) corner.classList.toggle('lit', i <= phaseInRound);
+    }
+  }
+
+  const countEl = document.getElementById('breathe-countdown');
+  if (countEl) countEl.textContent = String(secLeft);
+
+  for (let i = 0; i < 4; i++) {
+    const edge = document.getElementById(`b-edge-${i}`);
+    if (!edge) continue;
+    const progress = i < phaseInRound ? 1 : i === phaseInRound ? t : 0;
+    edge.setAttribute('stroke-dashoffset', String(EDGE_LEN * (1 - progress)));
+  }
+
+  const [ox, oy] = orbCoords(phaseInRound, t);
+  const orb = document.getElementById('b-orb');
+  const orbGlow = document.getElementById('b-orb-glow');
+  if (orb) {
+    orb.setAttribute('cx', ox.toFixed(1));
+    orb.setAttribute('cy', oy.toFixed(1));
+  }
+  if (orbGlow) {
+    orbGlow.setAttribute('cx', ox.toFixed(1));
+    orbGlow.setAttribute('cy', oy.toFixed(1));
+  }
+
+  const halo = document.getElementById('breathe-core-halo');
+  if (halo) {
+    halo.style.transform = `scale(${coreScale(phaseInRound, t).toFixed(3)})`;
+  }
+
+  rafId = requestAnimationFrame(updateVisualFrame);
+}
+
+function stopBreathing(announce = true) {
+  if (rafId !== null) {
+    cancelAnimationFrame(rafId);
+    rafId = null;
+  }
+  lastPhaseIdx = -1;
+  document.body.classList.remove('breathing');
+  setHintPressed(false);
+
+  const anchor = document.getElementById('breathe-anchor');
+  if (anchor) {
+    anchor.classList.remove('active');
+    anchor.textContent = '';
+    delete anchor.dataset.phase;
+  }
+
+  const overlay = document.getElementById('breathe-overlay');
+  if (overlay && overlay.classList.contains('show')) {
+    overlay.classList.remove('show');
+    restoreModal('breathe-overlay');
+  }
+
+  if (announce) showToast('Box Breathing Ended');
+}
+
+function bindChimeToggle() {
+  if (chimeBtnBound) return;
+  const btn = document.getElementById('breathe-chime-btn');
+  if (!btn) return;
+  chimeBtnBound = true;
+  btn.addEventListener('click', () => {
+    chimeEnabled = !chimeEnabled;
+    btn.textContent = chimeEnabled ? '🔔 Cue On' : '🔕 Cue Off';
+    if (chimeEnabled) playCueTone(432);
+  });
+}
+
+function toggleBreathing() {
+  if (rafId !== null) {
+    stopBreathing(true);
+    return;
+  }
+
+  const overlay = document.getElementById('breathe-overlay');
+  const anchor = document.getElementById('breathe-anchor');
+  if (!overlay && !anchor) return;
+
+  bindChimeToggle();
+  sessionStartMs = performance.now();
+  lastPhaseIdx = -1;
+  document.body.classList.add('breathing');
+  setHintPressed(true);
+  if (anchor) anchor.classList.add('active');
+
+  if (overlay) {
+    prepareModal('breathe-overlay');
+    overlay.classList.add('show');
+    focusFirst('breathe-overlay');
+  }
+
+  updateVisualFrame(sessionStartMs);
+  showToast('Box Breathing Started (4-4-4-4 · 64s)');
 }
 
 function stopBreathingGuide() {
-  stopBreathing(document.getElementById('breathe-anchor'), false);
+  if (rafId !== null) stopBreathing(false);
 }
     exports["toggleBreathing"] = toggleBreathing;
     exports["stopBreathingGuide"] = stopBreathingGuide;
@@ -1159,6 +1319,11 @@ function getIsAudioPlaying() {
     var showToast = core.showToast;
     var FALLBACK_ICON = core.FALLBACK_ICON;
     var letterIcon = core.letterIcon;
+    var escapeHTML = core.escapeHTML;
+    var modal = __req("modal");
+    var prepareModal = modal.prepareModal;
+    var restoreModal = modal.restoreModal;
+    var focusFirst = modal.focusFirst;
 
 /**
  * Theme Module - Curated dark palette system + light/dark mode toggle
@@ -1174,6 +1339,7 @@ function getIsAudioPlaying() {
  *   - All color values live in css/themes.css; this module only owns ids,
  *     names, ordering, and mode state.
  */
+
 
 
 
@@ -1199,12 +1365,66 @@ const DARK_THEMES = [
   { name: 'Kali Linux', id: 'kali' },
 ];
 
-/** Applied when Dark Mode is off. Deliberately excluded from the cycle. */
-const LIGHT_THEME = { name: 'Daylight', id: 'daylight' };
+/** Eye-care light palettes (low-glare, zero pure white). */
+const LIGHT_THEMES = [
+  { name: 'Daylight', id: 'daylight' },
+  { name: 'Warm Linen', id: 'linen' },
+  { name: 'Soft Sage', id: 'sage' },
+  { name: 'Arctic Mist', id: 'frost' },
+];
+
+/** Applied by default when Dark Mode is off. Deliberately excluded from the dark cycle. */
+const LIGHT_THEME = LIGHT_THEMES[0];
+
+const THEME_META = {
+  agni:       { desc: 'Warm charcoal & ember',       swatches: ['#14100E', '#1D1714', '#D88444', '#7FB98A'] },
+  sagar:      { desc: 'Deep navy & ocean cyan',      swatches: ['#0C141C', '#121E28', '#6BA7C4', '#72BF9D'] },
+  van:        { desc: 'Forest moss & sage',          swatches: ['#0D140E', '#131D15', '#7CA97E', '#D1B26E'] },
+  akasha:     { desc: 'Indigo dusk & soft lilac',    swatches: ['#120F1B', '#191528', '#A093D8', '#82C0A2'] },
+  himadri:    { desc: 'Nordic slate & pale ice',     swatches: ['#1B2027', '#222831', '#93ACC1', '#8FBF9F'] },
+  aranya:     { desc: 'Misty pine & jade',           swatches: ['#0D1615', '#131F1D', '#72AB9E', '#82C39D'] },
+  calm:       { desc: 'Neutral warm charcoal',       swatches: ['#13171D', '#1A2028', '#82A8C6', '#86B893'] },
+  htb:        { desc: 'OffSec obsidian & lime',      swatches: ['#0E131A', '#151C25', '#86AC54', '#D6B462'] },
+  catppuccin: { desc: 'Mocha navy & pastel mauve',   swatches: ['#1E1E2E', '#262637', '#BC9DE4', '#A2DBA0'] },
+  github:     { desc: 'GitHub dark slate & blue',    swatches: ['#0E1218', '#161B22', '#63A3EB', '#58B868'] },
+  vscode:     { desc: 'Dark+ graphite & sky blue',   swatches: ['#1A1A1D', '#222226', '#5DA7E8', '#8FBF7F'] },
+  nord:       { desc: 'Arctic frost & aurora cyan',  swatches: ['#2E3440', '#383F4E', '#9ECBD8', '#A1BD8B'] },
+  claude:     { desc: 'Paper-ink black & terracotta',swatches: ['#1F1E1D', '#272523', '#D48E70', '#8FAF96'] },
+  chatgpt:    { desc: 'Graphite & emerald mint',     swatches: ['#1E1F20', '#262728', '#57B59A', '#D1A460'] },
+  atom:       { desc: 'One Dark slate & sky',        swatches: ['#1B1D21', '#23262C', '#7AA9DA', '#96C179'] },
+  athena:     { desc: 'Security purple & violet',    swatches: ['#110F17', '#181522', '#A38FD1', '#7EC39B'] },
+  kali:       { desc: 'Terminal black & Kali blue',  swatches: ['#0D1218', '#131B24', '#669CEB', '#74C891'] },
+  daylight:   { desc: 'Warm parchment, zero glare',  swatches: ['#E8E1D3', '#F1ECE2', '#2B5D9B', '#266D45'] },
+  linen:      { desc: 'Sepia e-ink warm paper',      swatches: ['#EAE0CC', '#F3EADA', '#9E4D1F', '#2F6E49'] },
+  sage:       { desc: 'Calm botanical mist paper',   swatches: ['#DCE3DC', '#E7ECE7', '#2B6B56', '#865B0B'] },
+  frost:      { desc: 'Soft cool-slate daylight',    swatches: ['#DCE2EA', '#E7ECF2', '#2C5FA8', '#236E4A'] },
+};
 
 const THEME_INDEX_KEY = 'warmode_theme';
 const THEME_ID_KEY = 'warmode_theme_id';
+const LIGHT_THEME_ID_KEY = 'warmode_light_theme_id';
 const DARK_MODE_KEY = 'warmode_dark';
+const FONT_KEY = 'warmode_font';
+
+const FONT_PRESETS = [
+  { id: 'modern', label: 'Modern Dev',     sample: 'Space Grotesk', desc: 'Space Grotesk + Inter + JetBrains Mono', css: "'Space Grotesk', sans-serif" },
+  { id: 'cyber',  label: 'Cyber Tactical', sample: 'Chakra Petch',  desc: 'Chakra Petch + Inter + JetBrains Mono',  css: "'Chakra Petch', sans-serif" },
+  { id: 'mono',   label: 'Pure Terminal',  sample: 'JetBrains Mono', desc: '100% monospace everywhere',              css: "'JetBrains Mono', monospace" },
+  { id: 'system', label: 'System Offline', sample: 'Native UI',     desc: 'Zero external font requests',            css: "system-ui, -apple-system, sans-serif" },
+];
+
+function getFontPreset() {
+  const id = localStorage.getItem(FONT_KEY);
+  return FONT_PRESETS.find(f => f.id === id) || FONT_PRESETS[0];
+}
+
+function applyFontPreset(id) {
+  const preset = FONT_PRESETS.find(f => f.id === id) || FONT_PRESETS[0];
+  localStorage.setItem(FONT_KEY, preset.id);
+  document.documentElement.dataset.font = preset.id;
+  renderThemeStudio();
+  return preset;
+}
 
 /** Favicon privacy modes. Defaults to 'off' (no external requests). */
 const FAVICON_MODE_OFF = 'off';
@@ -1345,7 +1565,12 @@ function openLink(url, event) {
 }
 
 /** All selectable themes, exposed for UIs that list them. */
-const THEMES = [...DARK_THEMES, LIGHT_THEME];
+const THEMES = [...DARK_THEMES, ...LIGHT_THEMES];
+
+function getLightTheme() {
+  const id = localStorage.getItem(LIGHT_THEME_ID_KEY);
+  return LIGHT_THEMES.find(t => t.id === id) || LIGHT_THEME;
+}
 
 function getThemeIndex() {
   const raw = parseInt(localStorage.getItem(THEME_INDEX_KEY), 10);
@@ -1376,10 +1601,11 @@ function paint(themeId, displayName) {
   if (toggle) {
     toggle.setAttribute('aria-checked', String(dark));
     toggle.classList.toggle('is-dark', dark);
-    toggle.setAttribute('aria-label', dark ? 'Dark Mode on — switch to Light Mode' : 'Light Mode on — switch to Dark Mode');
+    toggle.setAttribute('aria-label', dark ? 'Dark Mode on — switch to Eye-Care Light Mode' : 'Light Mode on — switch to Dark Mode');
     const label = document.getElementById('dark-mode-label');
     if (label) label.textContent = dark ? 'Dark' : 'Light';
   }
+  renderThemeStudio();
 }
 
 /**
@@ -1395,16 +1621,29 @@ function applyTheme(index) {
   return theme;
 }
 
-/** Switch between the selected dark palette and the light palette. */
+/** Apply an eye-care light palette by id (defaults to 'daylight'). */
+function applyLightTheme(id) {
+  const theme = LIGHT_THEMES.find(t => t.id === id) || LIGHT_THEME;
+  localStorage.setItem(LIGHT_THEME_ID_KEY, theme.id);
+  persist(theme.id, getThemeIndex(), false);
+  paint(theme.id, theme.name);
+  return theme;
+}
+
+/** Switch between the selected dark palette and the selected eye-care light palette. */
 function setDarkMode(enabled, announce = false) {
   const dark = Boolean(enabled);
   if (dark) {
     applyTheme(getThemeIndex());
   } else {
-    persist(LIGHT_THEME.id, getThemeIndex(), false);
-    paint(LIGHT_THEME.id, LIGHT_THEME.name);
+    const lt = getLightTheme();
+    persist(lt.id, getThemeIndex(), false);
+    paint(lt.id, lt.name);
   }
-  if (announce) showToast(dark ? '🌙 Dark Mode on' : '☀️ Light Mode on');
+  if (announce) {
+    const active = getActiveTheme();
+    showToast(dark ? `🌙 Dark Mode · ${active.name}` : `☀️ Eye-Care Light · ${active.name}`);
+  }
   return dark;
 }
 
@@ -1420,21 +1659,148 @@ function cycleTheme() {
   return theme;
 }
 
+function applyThemeByQuery(query) {
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return null;
+  const darkIdx = DARK_THEMES.findIndex(t => t.id === q || t.name.toLowerCase() === q)
+    ?? -1;
+  const matchedDarkIdx = darkIdx >= 0
+    ? darkIdx
+    : DARK_THEMES.findIndex(t => t.id.includes(q) || t.name.toLowerCase().includes(q));
+  if (matchedDarkIdx >= 0) {
+    const theme = applyTheme(matchedDarkIdx);
+    showToast(`Theme: ${theme.name}`);
+    return theme;
+  }
+  const matchedLight = LIGHT_THEMES.find(t => t.id === q || t.name.toLowerCase() === q)
+    || LIGHT_THEMES.find(t => t.id.includes(q) || t.name.toLowerCase().includes(q));
+  if (matchedLight) {
+    const theme = applyLightTheme(matchedLight.id);
+    showToast(`Eye-Care Light: ${theme.name}`);
+    return theme;
+  }
+  return null;
+}
+
 function initTheme() {
+  applyFontPreset(getFontPreset().id);
   if (!isDarkMode()) {
     setDarkMode(false);
-    return LIGHT_THEME;
+    return getLightTheme();
   }
   return applyTheme(getThemeIndex());
 }
 
 /** Currently displayed palette, regardless of mode. */
 function getActiveTheme() {
-  if (!isDarkMode()) return LIGHT_THEME;
+  if (!isDarkMode()) return getLightTheme();
   return DARK_THEMES[getThemeIndex()] || DARK_THEMES[0];
 }
+
+function renderThemeStudio() {
+  const darkGrid = document.getElementById('theme-dark-grid');
+  const lightGrid = document.getElementById('theme-light-grid');
+  if (!darkGrid || !lightGrid) return;
+
+  const active = getActiveTheme();
+
+  const buildCards = (list, isLight) => list.map((t) => {
+    const meta = THEME_META[t.id] || { desc: '', swatches: ['#14100E', '#1C1714', '#E08238', '#7FB98A'] };
+    const isActive = active.id === t.id;
+    const dots = meta.swatches
+      .map(hex => `<span class="theme-swatch" style="background:${escapeHTML(hex)}"></span>`)
+      .join('');
+    return `
+      <button type="button" class="theme-card${isActive ? ' active' : ''}" data-theme-id="${escapeHTML(t.id)}" data-light="${isLight ? '1' : '0'}">
+        <div class="theme-card__top">
+          <span class="theme-card__name">${escapeHTML(t.name)}</span>
+          ${isActive ? '<span class="theme-card__badge">✓ Active</span>' : ''}
+        </div>
+        <div class="theme-swatches">${dots}</div>
+        <div class="theme-card__desc">${escapeHTML(meta.desc)}</div>
+      </button>
+    `;
+  }).join('');
+
+  darkGrid.innerHTML = buildCards(DARK_THEMES, false);
+  lightGrid.innerHTML = buildCards(LIGHT_THEMES, true);
+
+  const onSelect = (e) => {
+    const card = e.target.closest('.theme-card');
+    if (!card) return;
+    const id = card.dataset.themeId;
+    if (card.dataset.light === '1') {
+      const t = applyLightTheme(id);
+      showToast(`☀️ Eye-Care Light · ${t.name}`);
+    } else {
+      const idx = DARK_THEMES.findIndex(x => x.id === id);
+      if (idx >= 0) {
+        const t = applyTheme(idx);
+        showToast(`🌙 Theme: ${t.name}`);
+      }
+    }
+  };
+
+  darkGrid.onclick = onSelect;
+  lightGrid.onclick = onSelect;
+
+  const fontGrid = document.getElementById('theme-font-grid');
+  if (fontGrid) {
+    const activeFont = getFontPreset();
+    fontGrid.innerHTML = FONT_PRESETS.map(f => {
+      const isActive = activeFont.id === f.id;
+      return `
+        <button type="button" class="theme-card${isActive ? ' active' : ''}" data-font-id="${escapeHTML(f.id)}">
+          <div class="theme-card__top">
+            <span class="theme-card__name">${escapeHTML(f.label)}</span>
+            ${isActive ? '<span class="theme-card__badge">✓ Active</span>' : ''}
+          </div>
+          <div class="font-card__sample" style="font-family:${escapeHTML(f.css)}">${escapeHTML(f.sample)}</div>
+          <div class="theme-card__desc">${escapeHTML(f.desc)}</div>
+        </button>
+      `;
+    }).join('');
+    fontGrid.onclick = (e) => {
+      const card = e.target.closest('.theme-card');
+      if (!card || !card.dataset.fontId) return;
+      const p = applyFontPreset(card.dataset.fontId);
+      showToast(`Font: ${p.label}`);
+    };
+  }
+}
+
+function toggleThemeModal() {
+  const modal = document.getElementById('theme-modal');
+  if (!modal) return;
+  const showing = !modal.classList.contains('show');
+  if (showing) {
+    const sc = document.getElementById('shortcuts-modal');
+    if (sc && sc.classList.contains('show')) {
+      sc.classList.remove('show');
+      restoreModal('shortcuts-modal');
+    }
+    renderThemeStudio();
+    prepareModal('theme-modal');
+    modal.classList.add('show');
+    focusFirst('theme-modal');
+  } else {
+    closeThemeModal();
+  }
+}
+
+function closeThemeModal() {
+  const modal = document.getElementById('theme-modal');
+  if (modal) {
+    modal.classList.remove('show');
+    restoreModal('theme-modal');
+  }
+}
     exports["DARK_THEMES"] = DARK_THEMES;
+    exports["LIGHT_THEMES"] = LIGHT_THEMES;
     exports["LIGHT_THEME"] = LIGHT_THEME;
+    exports["FONT_PRESETS"] = FONT_PRESETS;
+    exports["getFontPreset"] = getFontPreset;
+    exports["applyFontPreset"] = applyFontPreset;
     exports["FAVICON_MODE_OFF"] = FAVICON_MODE_OFF;
     exports["FAVICON_MODE_LETTER"] = FAVICON_MODE_LETTER;
     exports["FAVICON_MODE_GOOGLE"] = FAVICON_MODE_GOOGLE;
@@ -1453,14 +1819,20 @@ function getActiveTheme() {
     exports["initLinkUI"] = initLinkUI;
     exports["openLink"] = openLink;
     exports["THEMES"] = THEMES;
+    exports["getLightTheme"] = getLightTheme;
     exports["getThemeIndex"] = getThemeIndex;
     exports["isDarkMode"] = isDarkMode;
     exports["applyTheme"] = applyTheme;
+    exports["applyLightTheme"] = applyLightTheme;
     exports["setDarkMode"] = setDarkMode;
     exports["toggleDarkMode"] = toggleDarkMode;
     exports["cycleTheme"] = cycleTheme;
+    exports["applyThemeByQuery"] = applyThemeByQuery;
     exports["initTheme"] = initTheme;
     exports["getActiveTheme"] = getActiveTheme;
+    exports["renderThemeStudio"] = renderThemeStudio;
+    exports["toggleThemeModal"] = toggleThemeModal;
+    exports["closeThemeModal"] = closeThemeModal;
   });
 
   __def("backup", function (module, exports, __req) {
@@ -1495,13 +1867,15 @@ function getActiveTheme() {
 
 
 const BACKUP_VERSION = 1;
-const EXTRA_KEYS = ['warmode_zen', 'warmode_dark', 'warmode_theme_id'];
+const EXTRA_KEYS = ['warmode_zen', 'warmode_dark', 'warmode_theme_id', 'warmode_light_theme_id', 'warmode_font'];
 
 /** Keys stored as raw plain strings (not necessarily JSON-encoded). */
 const RAW_STRING_KEYS = new Set([
   'warmode_zen',
   'warmode_dark',
   'warmode_theme_id',
+  'warmode_light_theme_id',
+  'warmode_font',
   'warmode_habit_date',
   'warmode_favicon_mode',
   'warmode_link_mode',
@@ -1520,6 +1894,8 @@ const RAW_TEXT_KEYS = new Set([
   'warmode_zen',
   'warmode_dark',
   'warmode_theme_id',
+  'warmode_light_theme_id',
+  'warmode_font',
   'warmode_habit_date',
   'warmode_favicon_mode',
   'warmode_link_mode',
@@ -1989,8 +2365,12 @@ function toggleScratchpad() {
   const willShow = !wrap.classList.contains('show');
   wrap.classList.toggle('show', willShow);
 
+  const btn = document.querySelector('#hint button[onclick*="toggleScratchpad"]');
+  if (btn) btn.setAttribute('aria-pressed', String(willShow));
+
   if (willShow) {
     updateScratchpadStats();
+    renderPomoChart();
     const sp = document.getElementById('scratchpad');
     if (sp) sp.focus();
   } else {
@@ -2021,21 +2401,25 @@ function renderPomoChart() {
   const chart = document.getElementById('pomo-chart');
   if (!chart) return;
   chart.innerHTML = '';
+  const ledger = store.get('FOCUS_LEDGER') || {};
+  const dailyMap = (ledger.totals && ledger.totals.daily) || {};
   const days = [];
   let maxVal = 4;
   for (let i = 6; i >= 0; i--) {
     const d = new Date(Date.now() - i * 864e5);
-    const count = +readWithLegacy('warmode_pomo_' + dayKey(d)) || 0;
+    const dk = dayKey(d);
+    const count = +readWithLegacy('warmode_pomo_' + dk) || 0;
+    const mins = Math.round(Number(dailyMap[dk]?.minutes) || 0);
     if (count > maxVal) maxVal = count;
     const lbl = d.toLocaleDateString('en-US', { weekday: 'narrow' });
-    days.push({ lbl, count });
+    days.push({ lbl, count, mins });
   }
   const frag = document.createDocumentFragment();
   days.forEach(d => {
     const pct = Math.round((d.count / maxVal) * 100);
     const col = document.createElement('div');
     col.className = 'pomo-day';
-    col.title = `${d.count} sessions`;
+    col.title = d.mins > 0 ? `${d.count} sessions · ${d.mins}m focus` : `${d.count} sessions`;
     col.innerHTML = `
       <div class="pomo-bar-wrap"><div class="pomo-bar" style="height:${pct}%"></div></div>
       <span class="pomo-lbl">${d.lbl}</span>
@@ -2043,6 +2427,14 @@ function renderPomoChart() {
     frag.appendChild(col);
   });
   chart.appendChild(frag);
+
+  const summaryEl = document.getElementById('sp-focus-summary');
+  if (summaryEl) {
+    const today = dayKey(new Date());
+    const daily = dailyMap[today] || { minutes: 0 };
+    const overall = (ledger.totals && ledger.totals.overall) || { sessions: 0, minutes: 0 };
+    summaryEl.textContent = `${Math.round(Number(daily.minutes) || 0)}m today · ${Math.round(Number(overall.minutes) || 0)}m total (${Number(overall.sessions) || 0}🍅)`;
+  }
 }
 
 // Backup / restore (implemented in backup.js to keep localStorage concerns isolated)
@@ -2119,7 +2511,10 @@ function trapKeydown(e) {
 function prepareModal(modalId) {
   const modal = document.getElementById(modalId);
   if (!modal) return;
-  lastFocused.set(modalId, document.activeElement);
+  if (!lastFocused.has(modalId)) {
+    lastFocused.set(modalId, document.activeElement);
+  }
+  modal.removeEventListener('keydown', trapKeydown);
   modal.addEventListener('keydown', trapKeydown);
 }
 
@@ -2194,7 +2589,10 @@ function activeInput() {
 function cancelEdit() {
   if (!editState) return;
   const input = activeInput();
-  if (input) input.value = '';
+  if (input) {
+    input.value = '';
+    if (input.classList) input.classList.remove('is-editing');
+  }
   editState = null;
 }
 
@@ -2214,6 +2612,7 @@ function initWidget() {
 }
 
 function switchWidgetTab(tabName) {
+  cancelEdit();
   document.querySelectorAll('.w-tab').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.tab === tabName);
   });
@@ -2221,7 +2620,13 @@ function switchWidgetTab(tabName) {
     pane.classList.toggle('active', pane.id === `tab-${tabName}`);
   });
   const clearBtn = document.getElementById('clear-done-btn');
-  if (clearBtn) clearBtn.style.display = tabName === 'tasks' ? 'inline-block' : 'none';
+  if (clearBtn) {
+    const isTasks = tabName === 'tasks';
+    clearBtn.style.visibility = isTasks ? 'visible' : 'hidden';
+    clearBtn.style.pointerEvents = isTasks ? 'auto' : 'none';
+    clearBtn.tabIndex = isTasks ? 0 : -1;
+    clearBtn.setAttribute('aria-hidden', String(!isTasks));
+  }
 }
 
 function parsePriority(rawText) {
@@ -2262,6 +2667,10 @@ function renderTodos() {
   if (countEl) countEl.textContent = todos.length ? `(${doneCount}/${todos.length})` : '';
 
   list.innerHTML = '';
+  if (sorted.length === 0) {
+    list.innerHTML = '<li class="widget-empty">No tasks yet — add one above (try !h, !m, !l).</li>';
+    return;
+  }
   const frag = document.createDocumentFragment();
 
   sorted.forEach(({ t, i }) => {
@@ -2311,6 +2720,7 @@ function addTodo(e) {
     store.set('TODOS', todos);
     editState = null;
     e.target.value = '';
+    if (e.target.classList) e.target.classList.remove('is-editing');
     return;
   }
 
@@ -2333,6 +2743,7 @@ function editTodo(i) {
   input.value = item.text + (item.prio ? ` !${item.prio}` : '');
   // Original item stays in storage. Only Enter (save) or Escape (cancel) mutates it.
   editState = { type: 'todo', id: item.id, index: i, original: { text: item.text, prio: item.prio, done: item.done } };
+  if (input.classList) input.classList.add('is-editing');
   input.focus();
   if (typeof input.select === 'function') input.select();
 }
@@ -2425,10 +2836,18 @@ function checkDailyHabitReset() {
 
 function updateStreakBadge() {
   const badge = document.getElementById('streak-badge');
+  const progress = document.getElementById('habit-progress');
+  const habits = store.get('HABITS') || [];
+  const doneCount = habits.filter(h => h.done).length;
+  const allDoneToday = habits.length > 0 && doneCount === habits.length;
+
+  if (progress) {
+    progress.textContent = `${doneCount}/${habits.length}`;
+    progress.dataset.active = String(allDoneToday);
+    progress.hidden = habits.length === 0;
+  }
   if (!badge) return;
   const streak = +readWithLegacy('warmode_streak') || 0;
-  const habits = store.get('HABITS') || [];
-  const allDoneToday = habits.length > 0 && habits.every(h => h.done);
 
   badge.textContent = `🔥 ${streak}d`;
   badge.dataset.active = String(streak > 0);
@@ -2444,6 +2863,11 @@ function renderHabits() {
 
   const habits = store.get('HABITS') || [];
   list.innerHTML = '';
+  if (habits.length === 0) {
+    list.innerHTML = '<li class="widget-empty">No daily habits yet — add one above.</li>';
+    updateStreakBadge();
+    return;
+  }
   const frag = document.createDocumentFragment();
 
   habits.forEach((h, i) => {
@@ -2500,6 +2924,7 @@ function addHabit(e) {
     store.set('HABITS', habits);
     editState = null;
     e.target.value = '';
+    if (e.target.classList) e.target.classList.remove('is-editing');
     return;
   }
 
@@ -2522,6 +2947,7 @@ function editHabit(i) {
   }
   input.value = item.text;
   editState = { type: 'habit', id: item.id, index: i, original: { text: item.text, done: item.done } };
+  if (input.classList) input.classList.add('is-editing');
   input.focus();
   if (typeof input.select === 'function') input.select();
 }
@@ -2550,6 +2976,10 @@ function renderSnippets() {
   const snippets = store.get('SNIPPETS') || [];
   const vars = store.get('VARS') || {};
   list.innerHTML = '';
+  if (snippets.length === 0) {
+    list.innerHTML = '<li class="widget-empty">No snippets yet — format: Title :: Command</li>';
+    return;
+  }
   const frag = document.createDocumentFragment();
 
   snippets.forEach((s, i) => {
@@ -2606,6 +3036,7 @@ function addSnippet(e) {
     store.set('SNIPPETS', snippets);
     editState = null;
     e.target.value = '';
+    if (e.target.classList) e.target.classList.remove('is-editing');
     return;
   }
 
@@ -2627,6 +3058,7 @@ function editSnippet(i) {
   }
   input.value = `${item.title} :: ${item.code}`;
   editState = { type: 'snippet', id: item.id, index: i, original: { title: item.title, code: item.code } };
+  if (input.classList) input.classList.add('is-editing');
   input.focus();
   if (typeof input.select === 'function') input.select();
 }
@@ -2979,6 +3411,8 @@ function saveDockSite() {
 
 
 let dragSource = { c: null, l: null };
+let pendingDeleteSectionIdx = null;
+let pendingDeleteTimer = null;
 
 function initBookmarks() {
   renderBookmarks();
@@ -3011,7 +3445,10 @@ function renderBookmarks() {
               onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}"
               onblur="window.updateColTitle?.(${cIdx}, this.innerText)" 
               spellcheck="false">${escapeHTML(section.title || '// SECTION')}</span>
-        <button type="button" class="edit-toggle add-btn" onclick="window.openSiteModal?.(${cIdx})" title="Add new link" aria-label="Add new link">+</button>
+        <span class="col-actions">
+          <button type="button" class="edit-toggle add-btn" onclick="window.openSiteModal?.(${cIdx})" title="Add new link" aria-label="Add new link">+</button>
+          <button type="button" class="edit-toggle col-del-btn" onclick="window.deleteBookmarkSection?.(${cIdx})" title="Remove category" aria-label="Remove category ${escapeHTML(section.title || 'section')}">×</button>
+        </span>
       </li>
     `;
 
@@ -3064,10 +3501,22 @@ function renderBookmarks() {
     container.appendChild(ul);
   });
 
+  if (isEditMode) {
+    const addSectionBtn = createElement('button', {
+      type: 'button',
+      className: 'add-bm-section-card',
+      textContent: '+ Add Category',
+      title: 'Create a new bookmark category',
+      onclick: addBookmarkSection,
+    });
+    container.appendChild(addSectionBtn);
+  }
+
   // Expose functions globally for inline handlers
   window.updateColTitle = updateColTitle;
   window.openSiteModal = openSiteModal;
   window.deleteSite = deleteSite;
+  window.deleteBookmarkSection = deleteBookmarkSection;
 }
 
 function handleDragStart(e) {
@@ -3134,13 +3583,41 @@ function updateColTitle(colIndex, newTitle) {
   const normalized = newTitle.replace(/[\r\n]+/g, ' ').trim() || '// SECTION';
   if (bookmarksData[colIndex].title === normalized) return;
   bookmarksData[colIndex].title = normalized;
-  store.set('BOOKMARKS', bookmarksData);
+  // Defer store commit past the current pointer cycle so clicking '+' or '×'
+  // on the same header doesn't lose its target before 'click' fires.
+  setTimeout(() => store.set('BOOKMARKS', bookmarksData), 0);
 }
 
 function deleteSite(colIndex, linkIndex) {
   const bookmarksData = store.get('BOOKMARKS');
   bookmarksData[colIndex].links.splice(linkIndex, 1);
   store.set('BOOKMARKS', bookmarksData);
+}
+
+function addBookmarkSection() {
+  const bookmarksData = Array.isArray(store.get('BOOKMARKS')) ? store.get('BOOKMARKS') : [];
+  bookmarksData.push({ title: `// SECTION ${bookmarksData.length + 1}`, links: [] });
+  store.set('BOOKMARKS', bookmarksData);
+  showToast('✔ Category added — click title to rename');
+}
+
+function deleteBookmarkSection(colIndex) {
+  const bookmarksData = Array.isArray(store.get('BOOKMARKS')) ? store.get('BOOKMARKS') : [];
+  const section = bookmarksData[colIndex];
+  if (!section) return;
+  const hasLinks = Array.isArray(section.links) && section.links.length > 0;
+  if (hasLinks && pendingDeleteSectionIdx !== colIndex) {
+    pendingDeleteSectionIdx = colIndex;
+    clearTimeout(pendingDeleteTimer);
+    pendingDeleteTimer = setTimeout(() => { pendingDeleteSectionIdx = null; }, 3000);
+    showToast(`Click × again to delete "${section.title}" (${section.links.length} links)`);
+    return;
+  }
+  pendingDeleteSectionIdx = null;
+  clearTimeout(pendingDeleteTimer);
+  bookmarksData.splice(colIndex, 1);
+  store.set('BOOKMARKS', bookmarksData);
+  showToast('Category removed');
 }
 
 function openSiteModal(colIndex, linkIndex = null) {
@@ -3219,6 +3696,8 @@ function saveNewSite() {
 }
     exports["initBookmarks"] = initBookmarks;
     exports["renderBookmarks"] = renderBookmarks;
+    exports["addBookmarkSection"] = addBookmarkSection;
+    exports["deleteBookmarkSection"] = deleteBookmarkSection;
     exports["openSiteModal"] = openSiteModal;
     exports["closeSiteModal"] = closeSiteModal;
     exports["saveNewSite"] = saveNewSite;
@@ -3979,23 +4458,124 @@ function renderClock(seconds) {
 function renderSysStatus() {
   const sysStatus = document.getElementById('sys-status');
   if (!sysStatus) return;
+  sysStatus.hidden = false;
   if (state.status === STATUS_IDLE || state.status === STATUS_COMPLETED) {
     const n = getPomoCount();
     if (n > 0) {
       sysStatus.innerText = `🍅 ${n} today`;
-      sysStatus.hidden = false;
       sysStatus.style.color = 'var(--color-success)';
     } else {
-      sysStatus.innerText = '';
-      sysStatus.hidden = true;
+      sysStatus.innerText = '⏱ Focus';
+      sysStatus.style.color = 'var(--color-text-secondary)';
     }
+    renderFocusPopover();
     return;
   }
   const mins = Math.max(1, Math.round((state.plannedDurationMs || state.duration) / 60000));
   const suffix = state.status === STATUS_PAUSED ? ' · PAUSED' : '';
   sysStatus.innerText = `[${state.label}: ${mins}m${suffix}]`;
-  sysStatus.hidden = false;
   sysStatus.style.color = state.label === 'BREAK' ? 'var(--color-primary)' : 'var(--color-warning)';
+  renderFocusPopover();
+}
+
+function getLedgerSummary() {
+  const ledger = store.get('FOCUS_LEDGER') || {};
+  const today = dayKey(new Date());
+  const daily = (ledger.totals && ledger.totals.daily && ledger.totals.daily[today]) || { sessions: 0, minutes: 0 };
+  const overall = (ledger.totals && ledger.totals.overall) || { sessions: 0, minutes: 0 };
+  return {
+    todayMinutes: Math.round(Number(daily.minutes) || 0),
+    todaySessions: Number(daily.sessions) || 0,
+    totalMinutes: Math.round(Number(overall.minutes) || 0),
+    totalSessions: Number(overall.sessions) || 0,
+  };
+}
+
+function renderFocusPopover() {
+  const pop = document.getElementById('focus-popover');
+  if (!pop || !pop.classList.contains('show')) return;
+  const stats = getLedgerSummary();
+  const isRunning = state.status === STATUS_RUNNING;
+  const isPaused = state.status === STATUS_PAUSED;
+
+  pop.innerHTML = `
+    <div class="fp-header">
+      <span>⏱ FOCUS TIMER & LEDGER</span>
+      <button type="button" class="close-pill" data-fp-act="close">×</button>
+    </div>
+    <div class="fp-presets">
+      <button type="button" class="fp-btn" data-fp-min="25" data-fp-lbl="POMODORO">🍅 25m Focus</button>
+      <button type="button" class="fp-btn" data-fp-min="50" data-fp-lbl="POMODORO">⚡ 50m Deep</button>
+      <button type="button" class="fp-btn" data-fp-min="5" data-fp-lbl="BREAK">☕ 5m Break</button>
+      <button type="button" class="fp-btn" data-fp-min="15" data-fp-lbl="BREAK">🌿 15m Break</button>
+    </div>
+    <form class="fp-custom" data-fp-form="1">
+      <input type="number" min="1" max="180" value="30" aria-label="Custom focus minutes" placeholder="Min">
+      <button type="submit" class="fp-btn">Start</button>
+    </form>
+    ${(isRunning || isPaused) ? `
+      <div class="fp-actions">
+        <button type="button" class="fp-btn" data-fp-act="toggle">${isRunning ? '⏸ Pause' : '▶ Resume'}</button>
+        <button type="button" class="fp-btn danger" data-fp-act="reset">↺ Reset</button>
+      </div>
+    ` : ''}
+    <div class="fp-stats">
+      <span>Today: ${stats.todayMinutes}m (${stats.todaySessions}🍅)</span>
+      <span>Total: ${stats.totalMinutes}m</span>
+    </div>
+  `;
+
+  pop.onclick = (e) => {
+    const btn = e.target.closest('button');
+    if (!btn) return;
+    if (btn.dataset.fpAct === 'close') {
+      closeFocusPopover();
+      return;
+    }
+    if (btn.dataset.fpAct === 'toggle') {
+      togglePomodoro();
+      return;
+    }
+    if (btn.dataset.fpAct === 'reset') {
+      resetPomodoro();
+      return;
+    }
+    if (btn.dataset.fpMin) {
+      const mins = parseInt(btn.dataset.fpMin, 10) || 25;
+      const lbl = btn.dataset.fpLbl || 'POMODORO';
+      startCustomPomodoro(mins, lbl);
+      closeFocusPopover();
+    }
+  };
+
+  const form = pop.querySelector('form[data-fp-form]');
+  if (form) {
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      const input = form.querySelector('input');
+      const mins = Math.min(180, Math.max(1, parseInt(input?.value, 10) || 25));
+      startCustomPomodoro(mins, 'POMODORO');
+      closeFocusPopover();
+    };
+  }
+}
+
+function closeFocusPopover() {
+  const pop = document.getElementById('focus-popover');
+  const btn = document.getElementById('sys-status');
+  if (pop) pop.classList.remove('show');
+  if (btn) btn.setAttribute('aria-expanded', 'false');
+}
+
+function toggleFocusPopover(e) {
+  if (e && e.stopPropagation) e.stopPropagation();
+  const pop = document.getElementById('focus-popover');
+  const btn = document.getElementById('sys-status');
+  if (!pop) return;
+  const willShow = !pop.classList.contains('show');
+  pop.classList.toggle('show', willShow);
+  if (btn) btn.setAttribute('aria-expanded', String(willShow));
+  if (willShow) renderFocusPopover();
 }
 
 function renderFromState() {
@@ -4371,6 +4951,9 @@ function getPomodoroState() {
 
     exports["MIN_POMO_SESSION_MINUTES"] = MIN_POMO_SESSION_MINUTES;
     exports["sanitizeTimerState"] = sanitizeTimerState;
+    exports["renderFocusPopover"] = renderFocusPopover;
+    exports["closeFocusPopover"] = closeFocusPopover;
+    exports["toggleFocusPopover"] = toggleFocusPopover;
     exports["initTimer"] = initTimer;
     exports["appendFocusLedger"] = appendFocusLedger;
     exports["startCustomPomodoro"] = startCustomPomodoro;
@@ -4399,6 +4982,8 @@ function getPomodoroState() {
     var expandVars = core.expandVars;
     var theme = __req("theme");
     var openLink = theme.openLink;
+    var toggleThemeModal = theme.toggleThemeModal;
+    var applyThemeByQuery = theme.applyThemeByQuery;
     var overlay = __req("overlay");
     var showOverlay = overlay.showOverlay;
     var closeCheatOverlay = overlay.closeCheatOverlay;
@@ -4406,6 +4991,7 @@ function getPomodoroState() {
     var startCustomPomodoro = timer.startCustomPomodoro;
     var focus = __req("focus");
     var setFocus = focus.setFocus;
+    var clearFocus = focus.clearFocus;
     var widget = __req("widget");
     var parsePriority = widget.parsePriority;
     var shortcuts = __req("shortcuts");
@@ -4427,6 +5013,8 @@ function getPomodoroState() {
 let omniSelectedIndex = -1;
 let currentOmniItems = [];
 let lastModifierEvent = null;
+const cmdHistory = [];
+let historyIndex = -1;
 
 const commonPorts = {
   "20": "FTP Data", "21": "FTP Control", "22": "SSH", "23": "Telnet",
@@ -4444,6 +5032,7 @@ function initSearch() {
   if (q) {
     q.addEventListener('input', (e) => renderOmniSuggestions(e.target.value));
     q.addEventListener('keydown', handleOmniKeydown);
+    q.addEventListener('blur', () => setTimeout(closeOmniSuggestions, 120));
   }
   window.closeOmniSuggestions = closeOmniSuggestions;
 }
@@ -4503,8 +5092,29 @@ const COMMANDS = [
   { name: 'cidr', args: ['<ip/mask>'], help: 'Subnet / CIDR calculator' },
   { name: 'rev', args: ['<ip>', '<port>'], help: 'Generate reverse-shell payloads' },
   { name: 'port', args: ['<port>'], help: 'Look up common TCP/UDP port' },
+  { name: 'chmod', args: ['<755|rwxr-xr-x>'], help: 'Convert Unix octal/symbolic permissions' },
+  { name: 'json', args: ['<json>'], help: 'Validate and pretty-print JSON' },
+  { name: 'theme', args: ['[name]'], help: 'Open Theme Studio or switch theme' },
+  { name: 'clear', args: [], help: 'Clear focus mission & output overlay' },
   { name: 'ip', args: [], help: 'Fetch public IP via api.ipify.org' },
 ];
+
+const BANG_META = {
+  g: { label: 'Google', url: 'https://www.google.com/search?q=' },
+  gh: { label: 'GitHub', url: 'https://github.com/search?q=' },
+  yt: { label: 'YouTube', url: 'https://www.youtube.com/results?search_query=' },
+  sh: { label: 'Shodan', url: 'https://www.shodan.io/search?query=' },
+  ai: { label: 'ChatGPT', url: 'https://chatgpt.com/?q=' },
+  cl: { label: 'Claude', url: 'https://claude.ai/new?q=' },
+  px: { label: 'Perplexity', url: 'https://www.perplexity.ai/search?q=' },
+  so: { label: 'StackOverflow', url: 'https://stackoverflow.com/search?q=' },
+  mdn: { label: 'MDN', url: 'https://developer.mozilla.org/en-US/search?q=' },
+  cve: { label: 'NVD CVE', url: 'https://nvd.nist.gov/vuln/search/results?form_type=Basic&results_type=overview&search_type=all&query=' },
+  lc: { label: 'LeetCode', url: 'https://leetcode.com/problemset/?search=' },
+  htb: { label: 'HackTheBox', url: 'https://www.google.com/search?q=site:hackthebox.com+' },
+  thm: { label: 'TryHackMe', url: 'https://tryhackme.com/hacktivities?tab=search&value=' },
+  ds: { label: 'DeepSeek', url: 'https://chat.deepseek.com/' },
+};
 
 function parseSearchInput(rawInput) {
   const raw = String(rawInput ?? '');
@@ -4529,9 +5139,21 @@ function renderOmniSuggestions(inputVal) {
   }
 
   const qLower = trimmed.toLowerCase();
-  const matches = getAllSearchableItems().filter(item =>
-    item.name.toLowerCase().includes(qLower) || item.type.toLowerCase().includes(qLower)
-  ).slice(0, 6);
+  const parsed = parseSearchInput(trimmed);
+  const matches = [];
+  if (BANG_META[parsed.prefix] && parsed.query) {
+    const bang = BANG_META[parsed.prefix];
+    const target = parsed.prefix === 'ds' ? bang.url : bang.url + encodeURIComponent(parsed.query);
+    matches.push({
+      type: 'BANG',
+      name: `Search ${bang.label} for "${parsed.query}"`,
+      url: target,
+    });
+  }
+  getAllSearchableItems()
+    .filter(item => item.name.toLowerCase().includes(qLower) || item.type.toLowerCase().includes(qLower))
+    .slice(0, 6 - matches.length)
+    .forEach(item => matches.push(item));
 
   if (matches.length === 0) {
     closeOmniSuggestions();
@@ -4589,7 +5211,22 @@ function setOmniSelection(nextIndex) {
 function handleOmniKeydown(e) {
   lastModifierEvent = (e.ctrlKey || e.metaKey) ? { ctrlKey: e.ctrlKey, metaKey: e.metaKey } : null;
   const isOpen = omniSelectedIndex >= 0 || currentOmniItems.length > 0;
-  if (!isOpen) return;
+  if (!isOpen) {
+    const q = e.target;
+    if (e.key === 'ArrowUp' && cmdHistory.length > 0) {
+      e.preventDefault();
+      if (historyIndex < cmdHistory.length - 1) historyIndex += 1;
+      q.value = cmdHistory[cmdHistory.length - 1 - historyIndex];
+      return;
+    }
+    if (e.key === 'ArrowDown' && historyIndex >= 0) {
+      e.preventDefault();
+      historyIndex -= 1;
+      q.value = historyIndex >= 0 ? cmdHistory[cmdHistory.length - 1 - historyIndex] : '';
+      return;
+    }
+    return;
+  }
   if (e.key === 'ArrowDown') {
     e.preventDefault();
     setOmniSelection(omniSelectedIndex + 1);
@@ -4634,6 +5271,11 @@ function handleSearch(e) {
   const parsed = parseSearchInput(inputElem.value);
   const input = parsed.trimmed;
   if (!input) return;
+  if (cmdHistory[cmdHistory.length - 1] !== input) {
+    cmdHistory.push(input);
+    if (cmdHistory.length > 30) cmdHistory.shift();
+  }
+  historyIndex = -1;
 
   const vars = store.get('VARS') || {};
   const prefix = parsed.prefix;
@@ -4645,7 +5287,7 @@ function handleSearch(e) {
     closeOmniSuggestions();
   };
 
-  if (prefix === 'help' || prefix === '?') { toggleShortcutsModal(); return; }
+  if (prefix === 'help' || prefix === '?') { clearInput(); toggleShortcutsModal(); return; }
   if (prefix === 'reset') { restoreDefaultSites(); clearInput(); return; }
   if (prefix === 'set') {
     const m = rawArgs.match(/^([a-zA-Z0-9_.-]+)\s+([\s\S]+)$/);
@@ -4847,8 +5489,47 @@ function handleSearch(e) {
     return;
   }
   if (prefix === 'port' && query) {
-    const info = commonPorts[query] || "Unknown / Unassigned Port";
-    showOverlay("PORT LOOKUP", `[Port ${query}] -> ${info}`);
+    const tokens = query.split(/[\s,]+/).filter(Boolean);
+    const lines = tokens.map(tok => {
+      if (commonPorts[tok]) return `[Port ${tok}] -> ${commonPorts[tok]}`;
+      const matches = Object.entries(commonPorts).filter(([, svc]) => svc.toLowerCase().includes(tok.toLowerCase()));
+      if (matches.length) return matches.map(([p, svc]) => `[Port ${p}] -> ${svc}`).join('\n');
+      return `[Port ${tok}] -> Unknown / Unassigned Port`;
+    });
+    showOverlay("PORT LOOKUP", lines.join('\n'));
+    return;
+  }
+  if (prefix === 'chmod' && rawArgs) {
+    showOverlay("CHMOD CONVERTER", convertChmod(rawArgs));
+    return;
+  }
+  if (prefix === 'json' && rawArgs) {
+    showOverlay("JSON FORMATTER", formatJsonPretty(rawArgs));
+    return;
+  }
+  if (prefix === 'theme') {
+    if (!query) {
+      closeCheatOverlay();
+      clearInput();
+      toggleThemeModal();
+    } else {
+      const matched = applyThemeByQuery(query);
+      if (matched) {
+        clearInput();
+      } else {
+        showToast(`Theme not found: ${query}`);
+      }
+    }
+    return;
+  }
+  if (prefix === 'clear') {
+    closeCheatOverlay();
+    if (store.get('FOCUS')) {
+      clearFocus();
+    } else {
+      showToast('Cleared');
+    }
+    clearInput();
     return;
   }
   if (prefix === 'ip') {
@@ -4877,19 +5558,19 @@ function handleSearch(e) {
   closeOmniSuggestions();
 
   const bangs = {
-    g: 'https://www.google.com/search?q=',
-    gh: 'https://github.com/search?q=',
-    yt: 'https://www.youtube.com/results?search_query=',
-    sh: 'https://www.shodan.io/search?query=',
-    ai: 'https://chatgpt.com/?q=',
-    cl: 'https://claude.ai/new?q=',
-    px: 'https://www.perplexity.ai/search?q=',
-    so: 'https://stackoverflow.com/search?q=',
-    mdn: 'https://developer.mozilla.org/en-US/search?q=',
-    cve: 'https://nvd.nist.gov/vuln/search/results?form_type=Basic&results_type=overview&search_type=all&query=',
-    lc: 'https://leetcode.com/problemset/?search=',
-    htb: 'https://www.google.com/search?q=site:hackthebox.com+',
-    thm: 'https://tryhackme.com/hacktivities?tab=search&value='
+    g: BANG_META.g.url,
+    gh: BANG_META.gh.url,
+    yt: BANG_META.yt.url,
+    sh: BANG_META.sh.url,
+    ai: BANG_META.ai.url,
+    cl: BANG_META.cl.url,
+    px: BANG_META.px.url,
+    so: BANG_META.so.url,
+    mdn: BANG_META.mdn.url,
+    cve: BANG_META.cve.url,
+    lc: BANG_META.lc.url,
+    htb: BANG_META.htb.url,
+    thm: BANG_META.thm.url,
   };
 
   let targetUrl;
@@ -5066,6 +5747,56 @@ async function computeHashes(text) {
     showOverlay("CRYPTO HASHES", "Hashing failed in this browser context.");
   }
 }
+
+function convertChmod(raw) {
+  const s = String(raw || '').trim();
+  if (/^[0-7]{3,4}$/.test(s)) {
+    const padded = s.padStart(4, '0');
+    const [sp, u, g, o] = padded.split('').map(Number);
+    const tri = (val, specialBit, sCharLower, sCharUpper) => {
+      const r = (val & 4) ? 'r' : '-';
+      const w = (val & 2) ? 'w' : '-';
+      let x = (val & 1) ? 'x' : '-';
+      if (specialBit) x = (val & 1) ? sCharLower : sCharUpper;
+      return r + w + x;
+    };
+    const sym = tri(u, sp & 4, 's', 'S') + tri(g, sp & 2, 's', 'S') + tri(o, sp & 1, 't', 'T');
+    return [
+      `Octal:    ${s} (0${padded})`,
+      `Symbolic: -${sym}`,
+      `Owner:    ${tri(u, sp & 4, 's', 'S')} (${u})`,
+      `Group:    ${tri(g, sp & 2, 's', 'S')} (${g})`,
+      `Other:    ${tri(o, sp & 1, 't', 'T')} (${o})`,
+    ].join('\n');
+  }
+  const clean = s.length === 10 && /^[-dlcbps]/.test(s) ? s.slice(1) : s;
+  if (/^[r-][w-][xsS-][r-][w-][xsS-][r-][w-][xtT-]$/.test(clean)) {
+    const seg = (str, spBit, l, u) => {
+      let n = (str[0] === 'r' ? 4 : 0) + (str[1] === 'w' ? 2 : 0);
+      let sp = 0;
+      if (str[2] === 'x') n += 1;
+      else if (str[2] === l) { n += 1; sp = spBit; }
+      else if (str[2] === u) { sp = spBit; }
+      return [n, sp];
+    };
+    const [u, su] = seg(clean.slice(0, 3), 4, 's', 'S');
+    const [g, sg] = seg(clean.slice(3, 6), 2, 's', 'S');
+    const [o, so] = seg(clean.slice(6, 9), 1, 't', 'T');
+    const sp = su + sg + so;
+    const oct = sp ? `${sp}${u}${g}${o}` : `${u}${g}${o}`;
+    return `Symbolic: -${clean}\nOctal:    ${oct} (0${sp}${u}${g}${o})`;
+  }
+  return 'Usage: chmod <octal|symbolic> (e.g., chmod 755 or chmod rwxr-xr-x)';
+}
+
+function formatJsonPretty(raw) {
+  try {
+    const parsed = JSON.parse(raw);
+    return JSON.stringify(parsed, null, 2);
+  } catch (e) {
+    return `Invalid JSON: ${e.message}`;
+  }
+}
     exports["initSearch"] = initSearch;
     exports["COMMANDS"] = COMMANDS;
     exports["parseSearchInput"] = parseSearchInput;
@@ -5074,6 +5805,8 @@ async function computeHashes(text) {
     exports["evaluateExpression"] = evaluateExpression;
     exports["calculateCidr"] = calculateCidr;
     exports["generateRevShells"] = generateRevShells;
+    exports["convertChmod"] = convertChmod;
+    exports["formatJsonPretty"] = formatJsonPretty;
   });
 
   __def("edit", function (module, exports, __req) {
@@ -5123,6 +5856,8 @@ function toggleEditMode() {
   document.body.classList.toggle('edit-mode', isEditMode);
 
   const btn = document.getElementById('edit-mode-btn');
+  const hintBtn = document.querySelector('#hint button[onclick*="toggleEditMode"]');
+  if (hintBtn) hintBtn.setAttribute('aria-pressed', String(isEditMode));
 
   if (isEditMode) {
     if (btn) {
@@ -5145,6 +5880,9 @@ function toggleEditMode() {
       const el = document.getElementById(id);
       if (el) el.removeAttribute('contenteditable');
     });
+    if (document.activeElement && typeof document.activeElement.blur === 'function') {
+      document.activeElement.blur();
+    }
     saveHeroText();
     showToast('✔ All Customizations Saved');
   }
@@ -5161,6 +5899,7 @@ function toggleEditMode() {
     var toggleZenMode = zen.toggleZenMode;
     var timer = __req("timer");
     var togglePomodoro = timer.togglePomodoro;
+    var closeFocusPopover = timer.closeFocusPopover;
     var gmail = __req("gmail");
     var toggleGmailMenu = gmail.toggleGmailMenu;
     var closeGmailMenu = gmail.closeGmailMenu;
@@ -5171,9 +5910,11 @@ function toggleEditMode() {
     var cycleAudio = audio.cycleAudio;
     var breathing = __req("breathing");
     var toggleBreathing = breathing.toggleBreathing;
+    var stopBreathingGuide = breathing.stopBreathingGuide;
     var theme = __req("theme");
     var cycleTheme = theme.cycleTheme;
     var toggleDarkMode = theme.toggleDarkMode;
+    var closeThemeModal = theme.closeThemeModal;
     var edit = __req("edit");
     var toggleEditMode = edit.toggleEditMode;
     var shortcuts = __req("shortcuts");
@@ -5207,7 +5948,7 @@ function toggleEditMode() {
 
 
 
-const MODAL_IDS = ['site-modal', 'dock-modal', 'gmail-modal', 'tool-modal', 'shortcuts-modal'];
+const MODAL_IDS = ['site-modal', 'dock-modal', 'gmail-modal', 'tool-modal', 'shortcuts-modal', 'theme-modal'];
 
 function initKeyboard() {
   document.addEventListener('keydown', handleKeydown);
@@ -5257,6 +5998,7 @@ function handleKeydown(e) {
 
   if (e.key === 'Escape') {
     closeGmailMenu();
+    closeFocusPopover();
     closeCheatOverlay();
     closeOmniSuggestions();
     closeSiteModal();
@@ -5264,8 +6006,12 @@ function handleKeydown(e) {
     closeGmailModal();
     closeToolModal();
     closeShortcutsModal();
+    closeThemeModal();
+    stopBreathingGuide();
     const sp = document.getElementById('scratchpad-wrap');
     if (sp) sp.classList.remove('show');
+    const padBtn = document.querySelector('#hint button[onclick*="toggleScratchpad"]');
+    if (padBtn) padBtn.setAttribute('aria-pressed', 'false');
     return;
   }
 
@@ -5293,12 +6039,21 @@ function handleClick(e) {
     closeOmniSuggestions();
   }
 
+  const focusPopover = document.getElementById('focus-popover');
+  const sysStatus = document.getElementById('sys-status');
+  if (focusPopover && focusPopover.classList.contains('show')) {
+    const insideFocus = focusPopover.contains(target) || (sysStatus && sysStatus.contains(target));
+    if (!insideFocus) closeFocusPopover();
+  }
+
   const closeModalById = {
     'site-modal': closeSiteModal,
     'dock-modal': closeDockModal,
     'gmail-modal': closeGmailModal,
     'tool-modal': closeToolModal,
     'shortcuts-modal': closeShortcutsModal,
+    'theme-modal': closeThemeModal,
+    'breathe-overlay': stopBreathingGuide,
   };
   const id = target.id;
   if (id && Object.prototype.hasOwnProperty.call(closeModalById, id)) {
@@ -5565,6 +6320,8 @@ function initTaskbar() {
     var startCustomPomodoro = timer.startCustomPomodoro;
     var togglePomodoro = timer.togglePomodoro;
     var resetStatus = timer.resetStatus;
+    var toggleFocusPopover = timer.toggleFocusPopover;
+    var closeFocusPopover = timer.closeFocusPopover;
     var audio = __req("audio");
     var initAudio = audio.initAudio;
     var cycleAudio = audio.cycleAudio;
@@ -5585,6 +6342,8 @@ function initTaskbar() {
     var cycleTheme = theme.cycleTheme;
     var toggleDarkMode = theme.toggleDarkMode;
     var getActiveTheme = theme.getActiveTheme;
+    var toggleThemeModal = theme.toggleThemeModal;
+    var closeThemeModal = theme.closeThemeModal;
     var cycleFaviconMode = theme.cycleFaviconMode;
     var initFaviconUI = theme.initFaviconUI;
     var cycleLinkOpenMode = theme.cycleLinkOpenMode;
@@ -5663,12 +6422,12 @@ const GLOBAL_HANDLERS = {
   // Widget (tasks / habits / snippets)
   switchWidgetTab, clearDoneTodos, addTodo, addHabit, addSnippet,
   // Timer
-  startCustomPomodoro, togglePomodoro, resetStatus,
+  startCustomPomodoro, togglePomodoro, resetStatus, toggleFocusPopover, closeFocusPopover,
   // Audio / scratchpad / backup
   cycleAudio, toggleScratchpad, downloadScratchpad,
   exportAllData, triggerImportData, importAllData,
   // Appearance
-  cycleTheme, toggleDarkMode,
+  cycleTheme, toggleDarkMode, toggleThemeModal, closeThemeModal,
   // Favicon privacy mode: cycle + re-render bookmarks & dock so icons update.
   cycleFaviconModeHandler: () => {
     const mode = cycleFaviconMode();

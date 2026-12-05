@@ -59,7 +59,10 @@ function trapKeydown(e) {
 export function prepareModal(modalId) {
   const modal = document.getElementById(modalId);
   if (!modal) return;
-  lastFocused.set(modalId, document.activeElement);
+  if (!lastFocused.has(modalId)) {
+    lastFocused.set(modalId, document.activeElement);
+  }
+  modal.removeEventListener('keydown', trapKeydown);
   modal.addEventListener('keydown', trapKeydown);
 }
 

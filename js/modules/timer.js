@@ -187,23 +187,124 @@ function renderClock(seconds) {
 function renderSysStatus() {
   const sysStatus = document.getElementById('sys-status');
   if (!sysStatus) return;
+  sysStatus.hidden = false;
   if (state.status === STATUS_IDLE || state.status === STATUS_COMPLETED) {
     const n = getPomoCount();
     if (n > 0) {
       sysStatus.innerText = `🍅 ${n} today`;
-      sysStatus.hidden = false;
       sysStatus.style.color = 'var(--color-success)';
     } else {
-      sysStatus.innerText = '';
-      sysStatus.hidden = true;
+      sysStatus.innerText = '⏱ Focus';
+      sysStatus.style.color = 'var(--color-text-secondary)';
     }
+    renderFocusPopover();
     return;
   }
   const mins = Math.max(1, Math.round((state.plannedDurationMs || state.duration) / 60000));
   const suffix = state.status === STATUS_PAUSED ? ' · PAUSED' : '';
   sysStatus.innerText = `[${state.label}: ${mins}m${suffix}]`;
-  sysStatus.hidden = false;
   sysStatus.style.color = state.label === 'BREAK' ? 'var(--color-primary)' : 'var(--color-warning)';
+  renderFocusPopover();
+}
+
+function getLedgerSummary() {
+  const ledger = store.get('FOCUS_LEDGER') || {};
+  const today = dayKey(new Date());
+  const daily = (ledger.totals && ledger.totals.daily && ledger.totals.daily[today]) || { sessions: 0, minutes: 0 };
+  const overall = (ledger.totals && ledger.totals.overall) || { sessions: 0, minutes: 0 };
+  return {
+    todayMinutes: Math.round(Number(daily.minutes) || 0),
+    todaySessions: Number(daily.sessions) || 0,
+    totalMinutes: Math.round(Number(overall.minutes) || 0),
+    totalSessions: Number(overall.sessions) || 0,
+  };
+}
+
+export function renderFocusPopover() {
+  const pop = document.getElementById('focus-popover');
+  if (!pop || !pop.classList.contains('show')) return;
+  const stats = getLedgerSummary();
+  const isRunning = state.status === STATUS_RUNNING;
+  const isPaused = state.status === STATUS_PAUSED;
+
+  pop.innerHTML = `
+    <div class="fp-header">
+      <span>⏱ FOCUS TIMER & LEDGER</span>
+      <button type="button" class="close-pill" data-fp-act="close">×</button>
+    </div>
+    <div class="fp-presets">
+      <button type="button" class="fp-btn" data-fp-min="25" data-fp-lbl="POMODORO">🍅 25m Focus</button>
+      <button type="button" class="fp-btn" data-fp-min="50" data-fp-lbl="POMODORO">⚡ 50m Deep</button>
+      <button type="button" class="fp-btn" data-fp-min="5" data-fp-lbl="BREAK">☕ 5m Break</button>
+      <button type="button" class="fp-btn" data-fp-min="15" data-fp-lbl="BREAK">🌿 15m Break</button>
+    </div>
+    <form class="fp-custom" data-fp-form="1">
+      <input type="number" min="1" max="180" value="30" aria-label="Custom focus minutes" placeholder="Min">
+      <button type="submit" class="fp-btn">Start</button>
+    </form>
+    ${(isRunning || isPaused) ? `
+      <div class="fp-actions">
+        <button type="button" class="fp-btn" data-fp-act="toggle">${isRunning ? '⏸ Pause' : '▶ Resume'}</button>
+        <button type="button" class="fp-btn danger" data-fp-act="reset">↺ Reset</button>
+      </div>
+    ` : ''}
+    <div class="fp-stats">
+      <span>Today: ${stats.todayMinutes}m (${stats.todaySessions}🍅)</span>
+      <span>Total: ${stats.totalMinutes}m</span>
+    </div>
+  `;
+
+  pop.onclick = (e) => {
+    const btn = e.target.closest('button');
+    if (!btn) return;
+    if (btn.dataset.fpAct === 'close') {
+      closeFocusPopover();
+      return;
+    }
+    if (btn.dataset.fpAct === 'toggle') {
+      togglePomodoro();
+      return;
+    }
+    if (btn.dataset.fpAct === 'reset') {
+      resetPomodoro();
+      return;
+    }
+    if (btn.dataset.fpMin) {
+      const mins = parseInt(btn.dataset.fpMin, 10) || 25;
+      const lbl = btn.dataset.fpLbl || 'POMODORO';
+      startCustomPomodoro(mins, lbl);
+      closeFocusPopover();
+    }
+  };
+
+  const form = pop.querySelector('form[data-fp-form]');
+  if (form) {
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      const input = form.querySelector('input');
+      const mins = Math.min(180, Math.max(1, parseInt(input?.value, 10) || 25));
+      startCustomPomodoro(mins, 'POMODORO');
+      closeFocusPopover();
+    };
+  }
+}
+
+export function closeFocusPopover() {
+  const pop = document.getElementById('focus-popover');
+  const btn = document.getElementById('sys-status');
+  if (pop) pop.classList.remove('show');
+  if (btn) btn.setAttribute('aria-expanded', 'false');
+}
+
+export function toggleFocusPopover(e) {
+  if (e && e.stopPropagation) e.stopPropagation();
+  const pop = document.getElementById('focus-popover');
+  const btn = document.getElementById('sys-status');
+  if (!pop) return;
+  const willShow = !pop.classList.contains('show');
+  pop.classList.toggle('show', willShow);
+  if (btn) btn.setAttribute('aria-expanded', String(willShow));
+  if (willShow) renderFocusPopover();
 }
 
 function renderFromState() {

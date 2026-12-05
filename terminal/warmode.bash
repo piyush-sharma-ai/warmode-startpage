@@ -53,7 +53,7 @@ _warmode_banner() {
 
   printf '\n'
   printf '%s%sWelcome Intruder%s\n' "$b" "$r" "$x"
-  printf '%s%sJust Stay Fucking Hard MF !!!.%s\n' "$b" "$w" "$x"
+  printf '%s%sJust Stay Fucking Hard !!!.%s\n' "$b" "$w" "$x"
   printf '%s%sI am Just Not You !!!%s\n' "$b" "$w" "$x"
   printf '%s"I dont Stop when I am tired,%s\n' "$c" "$x"
   printf '%sI only stop when I am done"%s\n' "$c" "$x"

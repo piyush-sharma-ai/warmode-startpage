@@ -48,8 +48,12 @@ export function toggleScratchpad() {
   const willShow = !wrap.classList.contains('show');
   wrap.classList.toggle('show', willShow);
 
+  const btn = document.querySelector('#hint button[onclick*="toggleScratchpad"]');
+  if (btn) btn.setAttribute('aria-pressed', String(willShow));
+
   if (willShow) {
     updateScratchpadStats();
+    renderPomoChart();
     const sp = document.getElementById('scratchpad');
     if (sp) sp.focus();
   } else {
@@ -80,21 +84,25 @@ export function renderPomoChart() {
   const chart = document.getElementById('pomo-chart');
   if (!chart) return;
   chart.innerHTML = '';
+  const ledger = store.get('FOCUS_LEDGER') || {};
+  const dailyMap = (ledger.totals && ledger.totals.daily) || {};
   const days = [];
   let maxVal = 4;
   for (let i = 6; i >= 0; i--) {
     const d = new Date(Date.now() - i * 864e5);
-    const count = +readWithLegacy('warmode_pomo_' + dayKey(d)) || 0;
+    const dk = dayKey(d);
+    const count = +readWithLegacy('warmode_pomo_' + dk) || 0;
+    const mins = Math.round(Number(dailyMap[dk]?.minutes) || 0);
     if (count > maxVal) maxVal = count;
     const lbl = d.toLocaleDateString('en-US', { weekday: 'narrow' });
-    days.push({ lbl, count });
+    days.push({ lbl, count, mins });
   }
   const frag = document.createDocumentFragment();
   days.forEach(d => {
     const pct = Math.round((d.count / maxVal) * 100);
     const col = document.createElement('div');
     col.className = 'pomo-day';
-    col.title = `${d.count} sessions`;
+    col.title = d.mins > 0 ? `${d.count} sessions · ${d.mins}m focus` : `${d.count} sessions`;
     col.innerHTML = `
       <div class="pomo-bar-wrap"><div class="pomo-bar" style="height:${pct}%"></div></div>
       <span class="pomo-lbl">${d.lbl}</span>
@@ -102,6 +110,14 @@ export function renderPomoChart() {
     frag.appendChild(col);
   });
   chart.appendChild(frag);
+
+  const summaryEl = document.getElementById('sp-focus-summary');
+  if (summaryEl) {
+    const today = dayKey(new Date());
+    const daily = dailyMap[today] || { minutes: 0 };
+    const overall = (ledger.totals && ledger.totals.overall) || { sessions: 0, minutes: 0 };
+    summaryEl.textContent = `${Math.round(Number(daily.minutes) || 0)}m today · ${Math.round(Number(overall.minutes) || 0)}m total (${Number(overall.sessions) || 0}🍅)`;
+  }
 }
 
 // Backup / restore (implemented in backup.js to keep localStorage concerns isolated)

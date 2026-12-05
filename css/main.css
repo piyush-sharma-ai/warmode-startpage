@@ -1,11 +1,8 @@
 /* Based on Josh Comeau's Custom CSS Reset - https://www.joshwcomeau.com/css/custom-css-reset/ */
 @import url('reset.css');
 
-/* Google Fonts - Inter + JetBrains Mono per DESIGN.md */
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap');
-
-/* Hero Display Font - CT Thuman */
-@import url('https://db.onlinewebfonts.com/c/434a2c0eb1555ae4e07ba514c0cf5c19?family=CT+Thuman');
+/* Google Fonts - Inter, JetBrains Mono, Space Grotesk & Chakra Petch */
+@import url('https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@600;700&display=swap');
 
 /* Design Tokens - Octo Code Design System */
 @import url('tokens.css');

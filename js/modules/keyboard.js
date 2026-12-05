@@ -3,12 +3,12 @@
  */
 
 import { toggleZenMode } from './zen.js';
-import { togglePomodoro } from './timer.js';
+import { togglePomodoro, closeFocusPopover } from './timer.js';
 import { toggleGmailMenu, closeGmailMenu, closeGmailModal } from './gmail.js';
 import { toggleScratchpad } from './scratchpad.js';
 import { cycleAudio } from './audio.js';
-import { toggleBreathing } from './breathing.js';
-import { cycleTheme, toggleDarkMode } from './theme.js';
+import { toggleBreathing, stopBreathingGuide } from './breathing.js';
+import { cycleTheme, toggleDarkMode, closeThemeModal } from './theme.js';
 import { toggleEditMode } from './edit.js';
 import { toggleShortcutsModal, closeShortcutsModal } from './shortcuts.js';
 import { closeCheatOverlay, closeOmniSuggestions } from './overlay.js';
@@ -16,7 +16,7 @@ import { closeSiteModal } from './bookmarks.js';
 import { closeDockModal } from './dock.js';
 import { closeToolModal } from './tools.js';
 
-const MODAL_IDS = ['site-modal', 'dock-modal', 'gmail-modal', 'tool-modal', 'shortcuts-modal'];
+const MODAL_IDS = ['site-modal', 'dock-modal', 'gmail-modal', 'tool-modal', 'shortcuts-modal', 'theme-modal'];
 
 export function initKeyboard() {
   document.addEventListener('keydown', handleKeydown);
@@ -66,6 +66,7 @@ function handleKeydown(e) {
 
   if (e.key === 'Escape') {
     closeGmailMenu();
+    closeFocusPopover();
     closeCheatOverlay();
     closeOmniSuggestions();
     closeSiteModal();
@@ -73,8 +74,12 @@ function handleKeydown(e) {
     closeGmailModal();
     closeToolModal();
     closeShortcutsModal();
+    closeThemeModal();
+    stopBreathingGuide();
     const sp = document.getElementById('scratchpad-wrap');
     if (sp) sp.classList.remove('show');
+    const padBtn = document.querySelector('#hint button[onclick*="toggleScratchpad"]');
+    if (padBtn) padBtn.setAttribute('aria-pressed', 'false');
     return;
   }
 
@@ -102,12 +107,21 @@ function handleClick(e) {
     closeOmniSuggestions();
   }
 
+  const focusPopover = document.getElementById('focus-popover');
+  const sysStatus = document.getElementById('sys-status');
+  if (focusPopover && focusPopover.classList.contains('show')) {
+    const insideFocus = focusPopover.contains(target) || (sysStatus && sysStatus.contains(target));
+    if (!insideFocus) closeFocusPopover();
+  }
+
   const closeModalById = {
     'site-modal': closeSiteModal,
     'dock-modal': closeDockModal,
     'gmail-modal': closeGmailModal,
     'tool-modal': closeToolModal,
     'shortcuts-modal': closeShortcutsModal,
+    'theme-modal': closeThemeModal,
+    'breathe-overlay': stopBreathingGuide,
   };
   const id = target.id;
   if (id && Object.prototype.hasOwnProperty.call(closeModalById, id)) {

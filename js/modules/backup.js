@@ -20,13 +20,15 @@ import { store, STORAGE_KEYS } from './storage.js';
 import { showToast, dayKey, normalizeUrl } from './core.js';
 
 const BACKUP_VERSION = 1;
-const EXTRA_KEYS = ['warmode_zen', 'warmode_dark', 'warmode_theme_id'];
+const EXTRA_KEYS = ['warmode_zen', 'warmode_dark', 'warmode_theme_id', 'warmode_light_theme_id', 'warmode_font'];
 
 /** Keys stored as raw plain strings (not necessarily JSON-encoded). */
 const RAW_STRING_KEYS = new Set([
   'warmode_zen',
   'warmode_dark',
   'warmode_theme_id',
+  'warmode_light_theme_id',
+  'warmode_font',
   'warmode_habit_date',
   'warmode_favicon_mode',
   'warmode_link_mode',
@@ -45,6 +47,8 @@ const RAW_TEXT_KEYS = new Set([
   'warmode_zen',
   'warmode_dark',
   'warmode_theme_id',
+  'warmode_light_theme_id',
+  'warmode_font',
   'warmode_habit_date',
   'warmode_favicon_mode',
   'warmode_link_mode',

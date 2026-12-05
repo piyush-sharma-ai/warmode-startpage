@@ -84,6 +84,7 @@ const timer = await import('../js/modules/timer.js');
 const audio = await import('../js/modules/audio.js');
 const backup = await import('../js/modules/backup.js');
 const search = await import('../js/modules/search.js');
+const bookmarks = await import('../js/modules/bookmarks.js');
 
 const { store, readWithLegacy, legacyKeyFor } = storage;
 
@@ -626,6 +627,44 @@ const resTricky = backup.importBackup(trickyBackup);
 assert(resTricky.ok === true, 'backup with numeric-looking raw string and noisy todos imports OK');
 eq(localStorage.getItem('warmode_hero_greet'), '2026', 'numeric-looking hero greeting preserved on import');
 deepEq(store.get('TODOS'), [{ text: 'valid', done: true }], 'malformed todo entries filtered out on import');
+
+// ---------------------------------------------------------------------------
+section('v2.1 polish — eye-care light themes, chmod/json, dynamic bookmark categories');
+resetStorage();
+assert(Array.isArray(theme.LIGHT_THEMES) && theme.LIGHT_THEMES.length === 4, '4 eye-care light themes registered');
+const linen = theme.applyLightTheme('linen');
+eq(linen.id, 'linen', 'applyLightTheme activates Warm Linen');
+eq(theme.isDarkMode(), false, 'applyLightTheme switches off dark mode');
+eq(theme.getActiveTheme().id, 'linen', 'getActiveTheme returns selected eye-care light theme');
+const nordMatch = theme.applyThemeByQuery('nord');
+eq(nordMatch.id, 'nord', 'applyThemeByQuery selects Nord dark theme');
+eq(theme.isDarkMode(), true, 'applyThemeByQuery switches back to dark mode for dark themes');
+const sageMatch = theme.applyThemeByQuery('sage');
+eq(sageMatch.id, 'sage', 'applyThemeByQuery selects Soft Sage light theme');
+
+const cyberFont = theme.applyFontPreset('cyber');
+eq(cyberFont.id, 'cyber', 'applyFontPreset selects Cyber Tactical font preset');
+eq(theme.getFontPreset().id, 'cyber', 'getFontPreset persists selected preset');
+
+const backupWithLight = backup.buildBackupPayload();
+eq(backupWithLight.data.warmode_light_theme_id, 'sage', 'buildBackupPayload includes chosen light theme id');
+eq(backupWithLight.data.warmode_font, 'cyber', 'buildBackupPayload includes chosen font preset');
+
+assert(search.COMMANDS.some(c => c.name === 'chmod'), 'COMMANDS includes chmod');
+assert(search.COMMANDS.some(c => c.name === 'json'), 'COMMANDS includes json');
+assert(search.COMMANDS.some(c => c.name === 'theme'), 'COMMANDS includes theme');
+assert(search.convertChmod('755').includes('-rwxr-xr-x'), 'convertChmod 755 -> -rwxr-xr-x');
+assert(search.convertChmod('4755').includes('-rwsr-xr-x'), 'convertChmod 4755 -> -rwsr-xr-x');
+assert(search.convertChmod('rwxr-xr-x').includes('755'), 'convertChmod rwxr-xr-x -> 755');
+assert(search.formatJsonPretty('{"a":1}').includes('\n  "a": 1\n'), 'formatJsonPretty formats JSON');
+assert(search.formatJsonPretty('{bad').startsWith('Invalid JSON'), 'formatJsonPretty reports syntax error');
+
+resetStorage();
+store.set('BOOKMARKS', [{ title: '// ONE', links: [] }]);
+bookmarks.addBookmarkSection();
+eq(store.get('BOOKMARKS').length, 2, 'addBookmarkSection appends a new category');
+bookmarks.deleteBookmarkSection(1);
+eq(store.get('BOOKMARKS').length, 1, 'deleteBookmarkSection removes empty category immediately');
 
 // ===========================================================================
 console.log('\n' + '─'.repeat(50));

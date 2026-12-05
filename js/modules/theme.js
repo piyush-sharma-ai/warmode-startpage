@@ -14,7 +14,8 @@
  */
 
 import { store } from './storage.js';
-import { showToast, FALLBACK_ICON, letterIcon } from './core.js';
+import { showToast, FALLBACK_ICON, letterIcon, escapeHTML } from './core.js';
+import { prepareModal, restoreModal, focusFirst } from './modal.js';
 
 /** Premium dark palettes, in cycle order. */
 export const DARK_THEMES = [
@@ -37,12 +38,66 @@ export const DARK_THEMES = [
   { name: 'Kali Linux', id: 'kali' },
 ];
 
-/** Applied when Dark Mode is off. Deliberately excluded from the cycle. */
-export const LIGHT_THEME = { name: 'Daylight', id: 'daylight' };
+/** Eye-care light palettes (low-glare, zero pure white). */
+export const LIGHT_THEMES = [
+  { name: 'Daylight', id: 'daylight' },
+  { name: 'Warm Linen', id: 'linen' },
+  { name: 'Soft Sage', id: 'sage' },
+  { name: 'Arctic Mist', id: 'frost' },
+];
+
+/** Applied by default when Dark Mode is off. Deliberately excluded from the dark cycle. */
+export const LIGHT_THEME = LIGHT_THEMES[0];
+
+const THEME_META = {
+  agni:       { desc: 'Warm charcoal & ember',       swatches: ['#14100E', '#1D1714', '#D88444', '#7FB98A'] },
+  sagar:      { desc: 'Deep navy & ocean cyan',      swatches: ['#0C141C', '#121E28', '#6BA7C4', '#72BF9D'] },
+  van:        { desc: 'Forest moss & sage',          swatches: ['#0D140E', '#131D15', '#7CA97E', '#D1B26E'] },
+  akasha:     { desc: 'Indigo dusk & soft lilac',    swatches: ['#120F1B', '#191528', '#A093D8', '#82C0A2'] },
+  himadri:    { desc: 'Nordic slate & pale ice',     swatches: ['#1B2027', '#222831', '#93ACC1', '#8FBF9F'] },
+  aranya:     { desc: 'Misty pine & jade',           swatches: ['#0D1615', '#131F1D', '#72AB9E', '#82C39D'] },
+  calm:       { desc: 'Neutral warm charcoal',       swatches: ['#13171D', '#1A2028', '#82A8C6', '#86B893'] },
+  htb:        { desc: 'OffSec obsidian & lime',      swatches: ['#0E131A', '#151C25', '#86AC54', '#D6B462'] },
+  catppuccin: { desc: 'Mocha navy & pastel mauve',   swatches: ['#1E1E2E', '#262637', '#BC9DE4', '#A2DBA0'] },
+  github:     { desc: 'GitHub dark slate & blue',    swatches: ['#0E1218', '#161B22', '#63A3EB', '#58B868'] },
+  vscode:     { desc: 'Dark+ graphite & sky blue',   swatches: ['#1A1A1D', '#222226', '#5DA7E8', '#8FBF7F'] },
+  nord:       { desc: 'Arctic frost & aurora cyan',  swatches: ['#2E3440', '#383F4E', '#9ECBD8', '#A1BD8B'] },
+  claude:     { desc: 'Paper-ink black & terracotta',swatches: ['#1F1E1D', '#272523', '#D48E70', '#8FAF96'] },
+  chatgpt:    { desc: 'Graphite & emerald mint',     swatches: ['#1E1F20', '#262728', '#57B59A', '#D1A460'] },
+  atom:       { desc: 'One Dark slate & sky',        swatches: ['#1B1D21', '#23262C', '#7AA9DA', '#96C179'] },
+  athena:     { desc: 'Security purple & violet',    swatches: ['#110F17', '#181522', '#A38FD1', '#7EC39B'] },
+  kali:       { desc: 'Terminal black & Kali blue',  swatches: ['#0D1218', '#131B24', '#669CEB', '#74C891'] },
+  daylight:   { desc: 'Warm parchment, zero glare',  swatches: ['#E8E1D3', '#F1ECE2', '#2B5D9B', '#266D45'] },
+  linen:      { desc: 'Sepia e-ink warm paper',      swatches: ['#EAE0CC', '#F3EADA', '#9E4D1F', '#2F6E49'] },
+  sage:       { desc: 'Calm botanical mist paper',   swatches: ['#DCE3DC', '#E7ECE7', '#2B6B56', '#865B0B'] },
+  frost:      { desc: 'Soft cool-slate daylight',    swatches: ['#DCE2EA', '#E7ECF2', '#2C5FA8', '#236E4A'] },
+};
 
 const THEME_INDEX_KEY = 'warmode_theme';
 const THEME_ID_KEY = 'warmode_theme_id';
+const LIGHT_THEME_ID_KEY = 'warmode_light_theme_id';
 const DARK_MODE_KEY = 'warmode_dark';
+const FONT_KEY = 'warmode_font';
+
+export const FONT_PRESETS = [
+  { id: 'modern', label: 'Modern Dev',     sample: 'Space Grotesk', desc: 'Space Grotesk + Inter + JetBrains Mono', css: "'Space Grotesk', sans-serif" },
+  { id: 'cyber',  label: 'Cyber Tactical', sample: 'Chakra Petch',  desc: 'Chakra Petch + Inter + JetBrains Mono',  css: "'Chakra Petch', sans-serif" },
+  { id: 'mono',   label: 'Pure Terminal',  sample: 'JetBrains Mono', desc: '100% monospace everywhere',              css: "'JetBrains Mono', monospace" },
+  { id: 'system', label: 'System Offline', sample: 'Native UI',     desc: 'Zero external font requests',            css: "system-ui, -apple-system, sans-serif" },
+];
+
+export function getFontPreset() {
+  const id = localStorage.getItem(FONT_KEY);
+  return FONT_PRESETS.find(f => f.id === id) || FONT_PRESETS[0];
+}
+
+export function applyFontPreset(id) {
+  const preset = FONT_PRESETS.find(f => f.id === id) || FONT_PRESETS[0];
+  localStorage.setItem(FONT_KEY, preset.id);
+  document.documentElement.dataset.font = preset.id;
+  renderThemeStudio();
+  return preset;
+}
 
 /** Favicon privacy modes. Defaults to 'off' (no external requests). */
 export const FAVICON_MODE_OFF = 'off';
@@ -183,7 +238,12 @@ export function openLink(url, event) {
 }
 
 /** All selectable themes, exposed for UIs that list them. */
-export const THEMES = [...DARK_THEMES, LIGHT_THEME];
+export const THEMES = [...DARK_THEMES, ...LIGHT_THEMES];
+
+export function getLightTheme() {
+  const id = localStorage.getItem(LIGHT_THEME_ID_KEY);
+  return LIGHT_THEMES.find(t => t.id === id) || LIGHT_THEME;
+}
 
 export function getThemeIndex() {
   const raw = parseInt(localStorage.getItem(THEME_INDEX_KEY), 10);
@@ -214,10 +274,11 @@ function paint(themeId, displayName) {
   if (toggle) {
     toggle.setAttribute('aria-checked', String(dark));
     toggle.classList.toggle('is-dark', dark);
-    toggle.setAttribute('aria-label', dark ? 'Dark Mode on — switch to Light Mode' : 'Light Mode on — switch to Dark Mode');
+    toggle.setAttribute('aria-label', dark ? 'Dark Mode on — switch to Eye-Care Light Mode' : 'Light Mode on — switch to Dark Mode');
     const label = document.getElementById('dark-mode-label');
     if (label) label.textContent = dark ? 'Dark' : 'Light';
   }
+  renderThemeStudio();
 }
 
 /**
@@ -233,16 +294,29 @@ export function applyTheme(index) {
   return theme;
 }
 
-/** Switch between the selected dark palette and the light palette. */
+/** Apply an eye-care light palette by id (defaults to 'daylight'). */
+export function applyLightTheme(id) {
+  const theme = LIGHT_THEMES.find(t => t.id === id) || LIGHT_THEME;
+  localStorage.setItem(LIGHT_THEME_ID_KEY, theme.id);
+  persist(theme.id, getThemeIndex(), false);
+  paint(theme.id, theme.name);
+  return theme;
+}
+
+/** Switch between the selected dark palette and the selected eye-care light palette. */
 export function setDarkMode(enabled, announce = false) {
   const dark = Boolean(enabled);
   if (dark) {
     applyTheme(getThemeIndex());
   } else {
-    persist(LIGHT_THEME.id, getThemeIndex(), false);
-    paint(LIGHT_THEME.id, LIGHT_THEME.name);
+    const lt = getLightTheme();
+    persist(lt.id, getThemeIndex(), false);
+    paint(lt.id, lt.name);
   }
-  if (announce) showToast(dark ? '🌙 Dark Mode on' : '☀️ Light Mode on');
+  if (announce) {
+    const active = getActiveTheme();
+    showToast(dark ? `🌙 Dark Mode · ${active.name}` : `☀️ Eye-Care Light · ${active.name}`);
+  }
   return dark;
 }
 
@@ -258,16 +332,139 @@ export function cycleTheme() {
   return theme;
 }
 
+export function applyThemeByQuery(query) {
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return null;
+  const darkIdx = DARK_THEMES.findIndex(t => t.id === q || t.name.toLowerCase() === q)
+    ?? -1;
+  const matchedDarkIdx = darkIdx >= 0
+    ? darkIdx
+    : DARK_THEMES.findIndex(t => t.id.includes(q) || t.name.toLowerCase().includes(q));
+  if (matchedDarkIdx >= 0) {
+    const theme = applyTheme(matchedDarkIdx);
+    showToast(`Theme: ${theme.name}`);
+    return theme;
+  }
+  const matchedLight = LIGHT_THEMES.find(t => t.id === q || t.name.toLowerCase() === q)
+    || LIGHT_THEMES.find(t => t.id.includes(q) || t.name.toLowerCase().includes(q));
+  if (matchedLight) {
+    const theme = applyLightTheme(matchedLight.id);
+    showToast(`Eye-Care Light: ${theme.name}`);
+    return theme;
+  }
+  return null;
+}
+
 export function initTheme() {
+  applyFontPreset(getFontPreset().id);
   if (!isDarkMode()) {
     setDarkMode(false);
-    return LIGHT_THEME;
+    return getLightTheme();
   }
   return applyTheme(getThemeIndex());
 }
 
 /** Currently displayed palette, regardless of mode. */
 export function getActiveTheme() {
-  if (!isDarkMode()) return LIGHT_THEME;
+  if (!isDarkMode()) return getLightTheme();
   return DARK_THEMES[getThemeIndex()] || DARK_THEMES[0];
+}
+
+export function renderThemeStudio() {
+  const darkGrid = document.getElementById('theme-dark-grid');
+  const lightGrid = document.getElementById('theme-light-grid');
+  if (!darkGrid || !lightGrid) return;
+
+  const active = getActiveTheme();
+
+  const buildCards = (list, isLight) => list.map((t) => {
+    const meta = THEME_META[t.id] || { desc: '', swatches: ['#14100E', '#1C1714', '#E08238', '#7FB98A'] };
+    const isActive = active.id === t.id;
+    const dots = meta.swatches
+      .map(hex => `<span class="theme-swatch" style="background:${escapeHTML(hex)}"></span>`)
+      .join('');
+    return `
+      <button type="button" class="theme-card${isActive ? ' active' : ''}" data-theme-id="${escapeHTML(t.id)}" data-light="${isLight ? '1' : '0'}">
+        <div class="theme-card__top">
+          <span class="theme-card__name">${escapeHTML(t.name)}</span>
+          ${isActive ? '<span class="theme-card__badge">✓ Active</span>' : ''}
+        </div>
+        <div class="theme-swatches">${dots}</div>
+        <div class="theme-card__desc">${escapeHTML(meta.desc)}</div>
+      </button>
+    `;
+  }).join('');
+
+  darkGrid.innerHTML = buildCards(DARK_THEMES, false);
+  lightGrid.innerHTML = buildCards(LIGHT_THEMES, true);
+
+  const onSelect = (e) => {
+    const card = e.target.closest('.theme-card');
+    if (!card) return;
+    const id = card.dataset.themeId;
+    if (card.dataset.light === '1') {
+      const t = applyLightTheme(id);
+      showToast(`☀️ Eye-Care Light · ${t.name}`);
+    } else {
+      const idx = DARK_THEMES.findIndex(x => x.id === id);
+      if (idx >= 0) {
+        const t = applyTheme(idx);
+        showToast(`🌙 Theme: ${t.name}`);
+      }
+    }
+  };
+
+  darkGrid.onclick = onSelect;
+  lightGrid.onclick = onSelect;
+
+  const fontGrid = document.getElementById('theme-font-grid');
+  if (fontGrid) {
+    const activeFont = getFontPreset();
+    fontGrid.innerHTML = FONT_PRESETS.map(f => {
+      const isActive = activeFont.id === f.id;
+      return `
+        <button type="button" class="theme-card${isActive ? ' active' : ''}" data-font-id="${escapeHTML(f.id)}">
+          <div class="theme-card__top">
+            <span class="theme-card__name">${escapeHTML(f.label)}</span>
+            ${isActive ? '<span class="theme-card__badge">✓ Active</span>' : ''}
+          </div>
+          <div class="font-card__sample" style="font-family:${escapeHTML(f.css)}">${escapeHTML(f.sample)}</div>
+          <div class="theme-card__desc">${escapeHTML(f.desc)}</div>
+        </button>
+      `;
+    }).join('');
+    fontGrid.onclick = (e) => {
+      const card = e.target.closest('.theme-card');
+      if (!card || !card.dataset.fontId) return;
+      const p = applyFontPreset(card.dataset.fontId);
+      showToast(`Font: ${p.label}`);
+    };
+  }
+}
+
+export function toggleThemeModal() {
+  const modal = document.getElementById('theme-modal');
+  if (!modal) return;
+  const showing = !modal.classList.contains('show');
+  if (showing) {
+    const sc = document.getElementById('shortcuts-modal');
+    if (sc && sc.classList.contains('show')) {
+      sc.classList.remove('show');
+      restoreModal('shortcuts-modal');
+    }
+    renderThemeStudio();
+    prepareModal('theme-modal');
+    modal.classList.add('show');
+    focusFirst('theme-modal');
+  } else {
+    closeThemeModal();
+  }
+}
+
+export function closeThemeModal() {
+  const modal = document.getElementById('theme-modal');
+  if (modal) {
+    modal.classList.remove('show');
+    restoreModal('theme-modal');
+  }
 }
